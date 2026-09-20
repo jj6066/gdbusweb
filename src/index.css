@@ -1,0 +1,115 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Albert+Sans:wght@300;400;500;600;700&family=Abril+Fatface:wght@400&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* 港都專業藍＋暖橘 色彩系統 */
+    --background: 212 100% 97%;            /* #EEF6FF 淡藍背景 */
+    --foreground: 215 28% 17%;             /* #1F2937 文字深灰 */
+    --card: 0 0% 100%;                     /* #FFFFFF 卡片白 */
+    --card-foreground: 215 28% 17%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 215 28% 17%;
+    --primary: 208 100% 34%;              /* #005BAC 港都藍 */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 212 100% 97%;            /* #EEF6FF 淡藍背景 */
+    --secondary-foreground: 210 100% 25%; /* #003F7D 深藍 */
+    --muted: 212 100% 97%;                 /* #EEF6FF */
+    --muted-foreground: 220 9% 46%;        /* #6B7280 輔助灰 */
+    --accent: 215 100% 54%;               /* #1677FF 亮藍 */
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 72% 51%;             /* 保留紅色用於錯誤/刪除 */
+    --destructive-foreground: 0 0% 100%;
+    --success: 142 71% 45%;               /* #22C55E 成功綠 */
+    --success-foreground: 0 0% 100%;
+    --warning: 25 95% 53%;                 /* #F97316 提示橘 */
+    --warning-foreground: 0 0% 100%;
+    --border: 214 30% 90%;
+    --input: 214 30% 90%;
+    --ring: 208 100% 34%;                 /* 港都藍 focus */
+    --chart-1: 208 100% 34%;              /* 港都藍 */
+    --chart-2: 215 100% 54%;              /* 亮藍 */
+    --chart-3: 142 71% 45%;               /* 成功綠 */
+    --chart-4: 25 95% 53%;                /* 提示橘 */
+    --chart-5: 210 100% 25%;              /* 深藍 */
+    --radius: 0.75rem;
+    --font-heading: 'Inter', ui-sans-serif, system-ui, sans-serif;
+    --font-body: 'Inter', ui-sans-serif, system-ui, sans-serif;
+    --font-display: 'Inter', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sidebar-background: 212 100% 97%;
+    --sidebar-foreground: 215 28% 17%;
+    --sidebar-primary: 208 100% 34%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 215 100% 54%;
+    --sidebar-accent-foreground: 0 0% 100%;
+    --sidebar-border: 214 30% 90%;
+    --sidebar-ring: 208 100% 34%;
+  }
+
+  .dark {
+    --background: 215 28% 10%;
+    --foreground: 212 100% 97%;
+    --card: 215 28% 14%;
+    --card-foreground: 212 100% 97%;
+    --popover: 215 28% 14%;
+    --popover-foreground: 212 100% 97%;
+    --primary: 215 100% 54%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 215 28% 18%;
+    --secondary-foreground: 212 100% 97%;
+    --muted: 215 28% 18%;
+    --muted-foreground: 220 9% 65%;
+    --accent: 215 100% 54%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 62% 45%;
+    --destructive-foreground: 0 0% 98%;
+    --success: 142 71% 50%;
+    --success-foreground: 0 0% 100%;
+    --warning: 25 95% 53%;
+    --warning-foreground: 0 0% 100%;
+    --border: 215 28% 22%;
+    --input: 215 28% 22%;
+    --ring: 215 100% 54%;
+    --chart-1: 215 100% 54%;
+    --chart-2: 208 100% 44%;
+    --chart-3: 142 71% 50%;
+    --chart-4: 25 95% 53%;
+    --chart-5: 210 100% 35%;
+    --sidebar-background: 215 28% 12%;
+    --sidebar-foreground: 212 100% 90%;
+    --sidebar-primary: 215 100% 54%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 215 28% 18%;
+    --sidebar-accent-foreground: 212 100% 90%;
+    --sidebar-border: 215 28% 22%;
+    --sidebar-ring: 215 100% 54%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground font-body;
+  }
+}
+
+/* Elderly / Senior-friendly mode — higher contrast overrides */
+.elderly-mode {
+  font-size: 1.25em;
+}
+.elderly-mode button,
+.elderly-mode a {
+  min-height: 52px;
+}
+.elderly-mode {
+  --foreground: 215 35% 12%;
+  --muted-foreground: 220 12% 35%;
+  --primary: 208 100% 30%;
+  --border: 214 35% 75%;
+}

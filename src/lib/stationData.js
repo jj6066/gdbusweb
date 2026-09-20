@@ -1,0 +1,91 @@
+/**
+ * stationData.js
+ * 站場資訊共用資料來源
+ * 首頁「站場資訊」、資訊專區 /station-info、/about/stations 皆使用同一份資料。
+ */
+export const stations = [
+  {
+    name: '加昌站',
+    address: '高雄市楠梓區外環西路111號',
+    phone: ['(07)366-1986 #5002', '(07)364-2482'],
+    routes: [
+      { number: '7', desc: '加昌站－高雄師範大學' },
+      { number: '39', desc: '加昌站－榮總' },
+      { number: '中華幹線(205)', desc: '加昌站－夢時代' },
+      { number: '新昌幹線(217)', desc: '加昌站－左營南站－鳥松區公所' },
+      { number: '內惟幹線(218)', desc: '加昌站－高雄車站' },
+      { number: '219', desc: '加昌站－捷運鹽埕埔站' },
+      { number: '245', desc: '加昌站－臺鐵新左營站' },
+      { number: '紅57', desc: '東六街口－創意南路' },
+      { number: '紅57區間', desc: '捷運楠梓加工區站（加工區內）往返' },
+      { number: '紅70', desc: '捷運岡山高醫站－田寮區公所' },
+      { number: '紅71A', desc: '捷運岡山高醫站－茄萣區公所' },
+      { number: '紅73', desc: '臺鐵岡山車站（捷運岡山車站）－阿蓮區公所' },
+    ],
+    colorBar: 'from-blue-500 to-sky-400',
+  },
+  {
+    name: '左營南站',
+    address: '高雄市左營區左營大路3號',
+    phone: ['(07)366-1986 #5003', '(07)585-3629'],
+    routes: [
+      { number: '6', desc: '左營南站－萬金路' },
+      { number: '29', desc: '左營南站－楠梓區公所' },
+      { number: '38', desc: '左營南站－榮總' },
+      { number: '橘1', desc: '哈瑪星旅運接駁中心－中山大學文學院' },
+      { number: '紅27', desc: '高雄車站－中都' },
+    ],
+    colorBar: 'from-orange-400 to-amber-400',
+  },
+  {
+    name: '前鎮站',
+    address: '高雄市前鎮區擴建路1-2號',
+    phone: ['(07)366-1986 #5005', '(07)821-1344'],
+    routes: [
+      { number: '35', desc: '前鎮站－海水浴場' },
+      { number: '36', desc: '前鎮站－高雄車站' },
+      { number: '三多幹線(70)', desc: '前鎮站－長庚醫院' },
+      { number: '黃2', desc: '前鎮高中－忠誠路口' },
+      { number: '旗津幹線(紅9)', desc: '前鎮站－旗津渡輪站' },
+    ],
+    colorBar: 'from-green-500 to-emerald-400',
+  },
+  {
+    name: '小港站',
+    address: '高雄市小港區小港路146號',
+    phone: ['(07)366-1986 #5007', '(07)841-1387'],
+    routes: [
+      { number: '12', desc: '小港站－高雄車站' },
+      { number: '30', desc: '小港站－長庚醫院' },
+      { number: '63北環', desc: '小港站－大坪頂' },
+      { number: '63南環', desc: '小港站－大坪頂' },
+      { number: '小港幹線(69)', desc: '小港站－高雄車站' },
+      { number: '214', desc: '小港站－歷史博物館' },
+      { number: '紅1', desc: '高雄餐旅大學－捷運小港站' },
+      { number: '紅2', desc: '小港站－鳳鼻頭' },
+      { number: '林園幹線(紅3)', desc: '小港站－林園區公所' },
+      { number: '紅5', desc: '捷運小港站－中智路郵局' },
+      { number: '紅6（代駛）', desc: '捷運草衙站－小港站' },
+      { number: '紅8', desc: '小港站－大寮區公所' },
+      { number: '黃2', desc: '前鎮高中－忠誠路口' },
+    ],
+    colorBar: 'from-violet-500 to-purple-400',
+  },
+  {
+    name: '保華站',
+    address: '高雄市鳳山區海涵路202之1號',
+    phone: ['(07)366-1986 #5009', '(07)796-5201'],
+    routes: [
+      { number: '五福幹線(50)', desc: '建軍站－鼓山輪渡站' },
+      { number: '52', desc: '建軍站－高雄車站' },
+      { number: '53', desc: '保華站－高雄車站' },
+      { number: '56', desc: '高雄車站－壽山動物園' },
+      { number: '73', desc: '保華站－左營區公所' },
+      { number: '81', desc: '保華站－育英醫專' },
+      { number: '建國幹線(88)', desc: '鳳山轉運站－捷運鹽埕埔站' },
+      { number: '紅21', desc: '建軍站－捷運三多商圈站' },
+      { number: '橘8', desc: '保華站－建軍站' },
+    ],
+    colorBar: 'from-rose-500 to-pink-400',
+  },
+];
