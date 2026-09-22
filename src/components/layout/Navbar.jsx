@@ -96,6 +96,17 @@ export default function Navbar() {
             <span className="hidden md:inline">{isElderly ? '標準模式' : '長者友善模式'}</span>
           </Button>
 
+          {/* 員工入口 */}
+          <Link to="/staff">
+            <Button
+              variant="default"
+              size="sm"
+              className={cn("gap-1.5 rounded-full bg-primary/20 hover:bg-primary/30 text-primary", isElderly && "text-sm")}>
+              <Briefcase className="w-4 h-4" />
+              <span className="hidden md:inline">員工入口</span>
+            </Button>
+          </Link>
+
           {/* Mobile menu */}
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger asChild>
