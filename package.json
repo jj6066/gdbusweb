@@ -4,13 +4,18 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/dev.mjs front",
     "build": "vite build",
     "verify:local": "bash scripts/verify-no-base44.sh && echo '=== Static checks passed ===' && npm run build 2>&1 | tail -5 && echo '=== Build completed ==='",
     "lint": "eslint .. --quiet",
     "lint:fix": "eslint .. --fix",
     "typecheck": "tsc -p jsconfig.json",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "dev:admin": "node scripts/dev.mjs admin",
+    "build:admin": "vite build --config vite.admin.config.js",
+    "dev:api": "node server/gdserver.mjs",
+    "test:server": "node --test server/gdserver.test.mjs server/operations.test.mjs",
+    "dev:all": "node scripts/dev.mjs all"
   },
   "dependencies": {
     "@hello-pangea/dnd": "^17.0.0",
@@ -96,5 +101,8 @@
     "tailwindcss": "^3.4.17",
     "typescript": "^5.8.2",
     "vite": "^6.1.0"
+  },
+  "engines": {
+    "node": ">=22.13.0"
   }
 }

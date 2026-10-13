@@ -4,10 +4,11 @@ import { Link } from 'react-router-dom';
 import { useElderlyMode } from '@/lib/ElderlyModeContext.jsx';
 import { cn } from '@/lib/utils.js';
 import { motion } from 'framer-motion';
-import { getSortedAnnouncements } from '@/lib/announcementsData.js';
+import { useNotices } from '@/lib/useNotices.js';
 import FixedDetourList from '@/components/route-alerts/FixedDetourList.jsx';
 
 const categories = [
+  ...['全部公告','營運公告','活動公告','服務公告','其他'].map(key=>({key,label:key,icon:Info,color:'text-blue-600',bg:'bg-blue-50',border:'border-blue-200',active:'bg-blue-600 text-white'})),
   { key: '固定改道資訊', label: '固定改道資訊', icon: CalendarClock, color: 'text-orange-600', bg: 'bg-orange-50', border: 'border-orange-200', active: 'bg-orange-600 text-white' },
   { key: '改道資訊', label: '臨時改道資訊', icon: RefreshCw, color: 'text-amber-600', bg: 'bg-amber-50', border: 'border-amber-200', active: 'bg-amber-500 text-white' },
   { key: '活動資訊', label: '活動公告', icon: Info, color: 'text-emerald-600', bg: 'bg-emerald-50', border: 'border-emerald-200', active: 'bg-emerald-600 text-white' },
@@ -17,10 +18,11 @@ const categories = [
 export default function RouteAlerts() {
   const { isElderly } = useElderlyMode();
   const urlParams = new URLSearchParams(window.location.search);
-  const defaultTab = urlParams.get('tab') || '固定改道資訊';
+  const defaultTab = urlParams.get('tab') || '全部公告';
   const [activeTab, setActiveTab] = useState(defaultTab);
 
-  const filtered = getSortedAnnouncements().filter(a => a.category === activeTab);
+  const {data = [], isLoading, error} = useNotices();
+  const filtered = data.filter(a => activeTab === '全部公告' || a.category === activeTab);
   const activeCat = categories.find(c => c.key === activeTab);
 
   return (
@@ -31,7 +33,7 @@ export default function RouteAlerts() {
       <div className="flex items-center gap-3">
         <AlertTriangle className="w-6 h-6 text-purple-600" />
         <h1 className={cn('font-bold text-foreground', isElderly ? 'text-3xl' : 'text-2xl')}>
-          路線異動公告
+          最新公告
         </h1>
       </div>
 
@@ -59,7 +61,7 @@ export default function RouteAlerts() {
 
       {/* Items */}
       <div className="space-y-3">
-        {activeTab === '固定改道資訊' ? (
+        {isLoading ? <p className="text-center py-10 text-slate-500">公告載入中…</p> : error ? <p className="text-center py-10 text-red-600">公告暫時無法載入。</p> : activeTab === '固定改道資訊' ? (
           <FixedDetourList />
         ) : filtered.length === 0 ? (
           <div className="text-center py-16 text-muted-foreground">

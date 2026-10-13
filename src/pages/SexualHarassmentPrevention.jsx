@@ -24,9 +24,9 @@ export default function SexualHarassmentPrevention() {
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-8 space-y-8">
-      <Link to="/" className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-primary transition-colors">
+      <Link to="/info-center" className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-primary transition-colors">
         <ArrowLeft className="w-4 h-4" />
-        <span className={cn(isElderly ? "text-base" : "text-sm")}>返回首頁</span>
+        <span className={cn(isElderly ? "text-base" : "text-sm")}>返回資訊專區</span>
       </Link>
 
       <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="text-center">

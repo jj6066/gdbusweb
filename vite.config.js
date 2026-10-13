@@ -10,7 +10,10 @@ export default defineConfig({
   ],
   server: {
     host: true,
-    port: 5173
+    port: 5173,
+    proxy: { '/api': 'http://127.0.0.1:5171' },
+    // Permit the Compose service name used by the isolated OpenClaw browser.
+    allowedHosts: ['gdbus-web']
   },
   resolve: {
     alias: {

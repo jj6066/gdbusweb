@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft, Home, Calendar, Tag, AlertCircle, Download, X, ChevronRight, ExternalLink } from 'lucide-react';
 import { useElderlyMode } from '@/lib/ElderlyModeContext.jsx';
 import { cn } from '@/lib/utils.js';
-import { getAnnouncementBySlug } from '@/lib/announcementsData.js';
+import { useNotices } from '@/lib/useNotices.js';
 
 const TAG_STYLE = {
   '改道資訊': 'bg-amber-100 text-amber-700',
@@ -18,10 +18,13 @@ const TAG_STYLE = {
 export default function AnnouncementDetail() {
   const { isElderly } = useElderlyMode();
   const { slug } = useParams();
-  const announcement = getAnnouncementBySlug(slug);
+  const {data = [], isLoading, error} = useNotices();
+  const announcement = data.find(n => n.slug === slug);
   const [zoomedImage, setZoomedImage] = useState(null);
   const [imageErrors, setImageErrors] = useState({});
 
+  if (isLoading) return <p className="text-center p-12">公告載入中…</p>;
+  if (error) return <p className="text-center p-12 text-red-600">公告暫時無法載入，請稍後重試。</p>;
   if (!announcement) {
     return (
       <div className="max-w-3xl mx-auto px-4 py-12">

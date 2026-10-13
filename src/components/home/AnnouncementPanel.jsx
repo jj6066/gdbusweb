@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { cn } from '@/lib/utils.js';
 import { useElderlyMode } from '@/lib/ElderlyModeContext.jsx';
 import { motion } from 'framer-motion';
-import { getLatestAnnouncements } from '@/lib/announcementsData.js';
+import { useNotices } from '@/lib/useNotices.js';
 
 const TAG_STYLE = {
   '改道資訊': 'bg-amber-100 text-amber-700',
@@ -18,7 +18,8 @@ const TAG_STYLE = {
 
 export default function AnnouncementPanel() {
   const { isElderly } = useElderlyMode();
-  const latest = getLatestAnnouncements(5);
+  const {data = [], isLoading, error} = useNotices();
+  const latest = data;
 
   return (
     <div className="bg-white/95 rounded-2xl h-full flex flex-col overflow-hidden">
@@ -36,14 +37,17 @@ export default function AnnouncementPanel() {
         </Link>
       </div>
 
-      {/* List — only latest 5 */}
-      <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+      {/* All current announcements, newest first */}
+      <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100">
+        {isLoading && <p className="px-5 py-4 text-sm text-slate-500">公告載入中…</p>}
+        {error && <p className="px-5 py-4 text-sm text-red-600">公告暫時無法載入，請稍後重試。</p>}
+        {!isLoading && !error && !latest.length && <p className="px-5 py-4 text-sm text-slate-500">目前沒有公告。</p>}
         {latest.map((a, i) => (
           <motion.div
             key={a.id}
             initial={{ opacity: 0, x: 10 }}
             animate={{ opacity: 1, x: 0 }}
-            transition={{ delay: i * 0.06 }}
+            transition={{ delay: Math.min(i, 5) * 0.06 }}
           >
             <Link
               to={`/announcements/${a.slug}`}

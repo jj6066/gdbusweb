@@ -9,31 +9,34 @@ import UserNotRegisteredError from '@/components/UserNotRegisteredError'
 import { ElderlyModeProvider } from '@/lib/ElderlyModeContext'
 import AppLayout from '@/components/layout/AppLayout'
 
-import Home from '@/pages/Home'
-import BusSearch from '@/pages/BusSearch'
-import ReportProblem from '@/pages/ReportProblem'
-import LowFloorRequest from '@/pages/LowFloorRequest'
-import TrackCase from '@/pages/TrackCase'
-import LostFound from '@/pages/LostFound'
-import TicketIssue from '@/pages/TicketIssue'
-import RoutePlanner from '@/pages/RoutePlanner'
-import VehicleTracker from '@/pages/VehicleTracker'
-import RouteAlerts from '@/pages/RouteAlerts'
-import Recruit from '@/pages/Recruit'
-import AboutStations from '@/pages/AboutStations'
-import About from '@/pages/About'
-import SexualHarassmentPrevention from '@/pages/SexualHarassmentPrevention'
-import PassengerContract from '@/pages/PassengerContract'
-import PowerBankSafety from '@/pages/PowerBankSafety'
-import StationInfo from '@/pages/StationInfo'
-import Links from '@/pages/Links'
-import RouteOverview from '@/pages/RouteOverview'
-import CorporateCulture from '@/pages/CorporateCulture'
-import CaseManagement from '@/pages/CaseManagement'
-import AnnouncementDetail from '@/pages/AnnouncementDetail'
-import InfoCenter from '@/pages/InfoCenter'
-import ShareholderArea from '@/pages/ShareholderArea'
-import StaffPage from '@/pages/Staff'
+import RouteInfo from '@/pages/RouteInfo';
+import Home from "@/pages/Home"
+import BusSearch from "@/pages/BusSearch"
+import ReportProblem from "@/pages/ReportProblem"
+import LowFloorRequest from "@/pages/LowFloorRequest"
+import TrackCase from "@/pages/TrackCase"
+import LostFound from "@/pages/LostFound"
+import TicketIssue from "@/pages/TicketIssue"
+import RoutePlanner from "@/pages/RoutePlanner"
+import VehicleTracker from "@/pages/VehicleTracker"
+import RouteAlerts from "@/pages/RouteAlerts"
+import Recruit from "@/pages/Recruit"
+import AboutStations from "@/pages/AboutStations"
+import About from "@/pages/About"
+import SexualHarassmentPrevention from "@/pages/SexualHarassmentPrevention"
+import PassengerContract from "@/pages/PassengerContract"
+import PowerBankSafety from "@/pages/PowerBankSafety"
+import StationInfo from "@/pages/StationInfo"
+import Links from "@/pages/Links"
+import RouteOverview from "@/pages/RouteOverview"
+import StopInfo from "@/pages/StopInfo"
+import CorporateCulture from "@/pages/CorporateCulture"
+import CaseManagement from "@/pages/CaseManagement"
+import AnnouncementDetail from "@/pages/AnnouncementDetail"
+import InfoCenter from "@/pages/InfoCenter"
+import ShareholderArea from "@/pages/ShareholderArea"
+import StaffPage from "@/pages/Staff"
+import Login from "@/pages/Login"
 
 const AuthenticatedApp = () => {
   const { isLoadingAuth, isLoadingPublicSettings, authError, navigateToLogin } = useAuth()
@@ -59,6 +62,7 @@ const AuthenticatedApp = () => {
     <Routes>
       <Route element={<AppLayout />}>
         <Route path="/" element={<Home />} />
+        <Route path="/login" element={<Login />} />
         <Route path="/bus-search" element={<BusSearch />} />
         <Route path="/report" element={<ReportProblem />} />
         <Route path="/low-floor" element={<LowFloorRequest />} />
@@ -68,15 +72,18 @@ const AuthenticatedApp = () => {
         <Route path="/route-planner" element={<RoutePlanner />} />
         <Route path="/vehicle-tracker" element={<VehicleTracker />} />
         <Route path="/route-alerts" element={<RouteAlerts />} />
+        <Route path="/announcements/:slug" element={<AnnouncementDetail />} />
         <Route path="/recruit" element={<Recruit />} />
         <Route path="/about/stations" element={<AboutStations />} />
         <Route path="/links" element={<Links />} />
         <Route path="/route-overview" element={<RouteOverview />} />
+        <Route path="/stop-info" element={<StopInfo />} />
         <Route path="/about" element={<About />} />
         <Route path="/sexual-harassment-prevention" element={<SexualHarassmentPrevention />} />
         <Route path="/passenger-contract" element={<PassengerContract />} />
         <Route path="/power-bank-safety" element={<PowerBankSafety />} />
         <Route path="/station-info" element={<StationInfo />} />
+        <Route path="/route-info/:id" element={<RouteInfo />} />
         <Route path="/corporate-culture" element={<CorporateCulture />} />
         <Route path="/case-management" element={<CaseManagement />} />
         <Route path="/info-center" element={<InfoCenter />} />
@@ -88,10 +95,20 @@ const AuthenticatedApp = () => {
   )
 }
 
-export default function App() {
+function App() {
   return (
     <AuthProvider>
-      <AuthenticatedApp />
+      <QueryClientProvider client={queryClientInstance}>
+        <ElderlyModeProvider>
+          <Router>
+            <AuthenticatedApp />
+          </Router>
+          <Toaster />
+          <SonnerToaster position="top-center" richColors />
+        </ElderlyModeProvider>
+      </QueryClientProvider>
     </AuthProvider>
   )
 }
+
+export default App

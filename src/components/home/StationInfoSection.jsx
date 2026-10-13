@@ -7,7 +7,7 @@ import { useElderlyMode } from '@/lib/ElderlyModeContext.jsx';
 import { cn } from '@/lib/utils.js';
 import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { stations } from '@/lib/stationData.js';
+import { useStations } from '@/lib/useStations.js';
 import { getRouteTimetableUrl } from '@/lib/routeTimetableLinks.js';
 
 function StationRoutesCollapse({ station, isOpen, onToggle, isElderly }) {
@@ -57,7 +57,7 @@ function StationRoutesCollapse({ station, isOpen, onToggle, isElderly }) {
               </div>
               {hasRoutes ? (
                 station.routes.map((r, i) => {
-                  const url = getRouteTimetableUrl(r.number);
+                  const url = r.has_data ? '/route-info/'+r.id : getRouteTimetableUrl(r.number) || '/route-info/'+r.id;
                   return (
                     <div key={i} className="flex items-start gap-2">
                       {url ? (
@@ -151,6 +151,7 @@ function StationCard({ station, delay, isElderly }) {
 
 export default function StationInfoSection() {
   const { isElderly } = useElderlyMode();
+  const {data: stations = [], isLoading, error} = useStations();
 
   return (
     <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.36 }}>
@@ -173,8 +174,11 @@ export default function StationInfoSection() {
         </Link>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {isLoading && <p className="text-sm text-muted-foreground">站場載入中…</p>}
+        {error && <p className="text-sm text-red-600">站場資料暫時無法載入。</p>}
+        {!isLoading && !error && !stations.length && <p className="text-sm text-muted-foreground">目前沒有啟用的站場。</p>}
         {stations.map((station, i) => (
-          <StationCard key={station.name} station={station} delay={0.38 + i * 0.05} isElderly={isElderly} />
+          <StationCard key={station.id} station={station} delay={0.38 + i * 0.05} isElderly={isElderly} />
         ))}
       </div>
     </motion.div>

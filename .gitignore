@@ -34,3 +34,10 @@ gdbusweb/base44/.app.jsonc
 # Local IDE settings and exported archive
 .idea/
 gdbusweb.zip
+
+# SQLite runtime and uploaded files
+/gdserver.db*
+/server/uploads/
+/dist-admin/
+
+/node_modules/.vite-admin/

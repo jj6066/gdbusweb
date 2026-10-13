@@ -1,5 +1,5 @@
 import React from 'react';
-import { Phone, Headphones, Bus, ExternalLink, Link2 } from 'lucide-react';
+import { Phone, Headphones, Bus, Route, Link2 } from 'lucide-react';
 import { Button } from '@/components/ui/button.jsx';
 import { useElderlyMode } from '@/lib/ElderlyModeContext.jsx';
 import { cn } from '@/lib/utils.js';
@@ -42,17 +42,17 @@ export default function CustomerService() {
             人才招募
           </Button>
         </Link>
-        <a href="https://thix180server.com/SBOMS_DRIVER/pagLogin.aspx" target="_blank" rel="noopener noreferrer">
+        <Link to="/route-overview">
           <Button
             variant="outline"
             className={cn(
               "w-full rounded-xl bg-white hover:bg-accent hover:text-accent-foreground gap-2.5 border-accent/30 transition-all text-[#238b5c]",
               isElderly ? "h-16 text-lg" : "h-14 text-base"
             )}>
-            <ExternalLink className="w-5 h-5" />
-            員工專區
+            <Route className="w-5 h-5" />
+            路線資訊
           </Button>
-        </a>
+        </Link>
 
         <Link to="/links">
           <Button
@@ -66,6 +66,6 @@ export default function CustomerService() {
           </Button>
         </Link>
       </div>
-    </section>);
-
+    </section>
+  );
 }

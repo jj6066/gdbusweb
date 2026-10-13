@@ -6,7 +6,7 @@ import { useElderlyMode } from '@/lib/ElderlyModeContext.jsx';
 import { cn } from '@/lib/utils.js';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { stations } from '@/lib/stationData.js';
+import { useStations } from '@/lib/useStations.js';
 
 function StationCard({ station, delay, isElderly }) {
   const [expanded, setExpanded] = useState(false);
@@ -47,7 +47,7 @@ function StationCard({ station, delay, isElderly }) {
             <div className="space-y-1.5 border-t pt-3">
               {station.routes.map((r, i) => (
                 <div key={i} className="flex items-start gap-2">
-                  <Badge className="text-xs shrink-0 mt-0.5 bg-primary/10 text-primary hover:bg-primary/20 border-0">{r.number}</Badge>
+                  <Link to={'/route-info/'+r.id}><Badge className="text-xs shrink-0 mt-0.5 bg-primary/10 text-primary hover:bg-primary/20 border-0">{r.number}</Badge></Link>
                   <span className={cn("text-muted-foreground leading-snug", isElderly ? "text-sm" : "text-xs")}>{r.desc}</span>
                 </div>
               ))}
@@ -61,12 +61,13 @@ function StationCard({ station, delay, isElderly }) {
 
 export default function StationInfo() {
   const { isElderly } = useElderlyMode();
+  const {data: stations = [], isLoading, error} = useStations();
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-8 space-y-8">
-      <Link to="/" className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-primary transition-colors">
+      <Link to="/info-center" className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-primary transition-colors">
         <ArrowLeft className="w-4 h-4" />
-        <span className={cn(isElderly ? "text-base" : "text-sm")}>返回首頁</span>
+        <span className={cn(isElderly ? "text-base" : "text-sm")}>返回資訊專區</span>
       </Link>
 
       <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="text-center">
@@ -83,8 +84,11 @@ export default function StationInfo() {
       </motion.div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {isLoading && <p className="text-sm text-muted-foreground">站場載入中…</p>}
+        {error && <p className="text-sm text-red-600">站場資料暫時無法載入。</p>}
+        {!isLoading && !error && !stations.length && <p className="text-sm text-muted-foreground">目前沒有啟用的站場。</p>}
         {stations.map((station, i) => (
-          <StationCard key={station.name} station={station} delay={0.05 + i * 0.05} isElderly={isElderly} />
+          <StationCard key={station.id} station={station} delay={0.05 + i * 0.05} isElderly={isElderly} />
         ))}
       </div>
 

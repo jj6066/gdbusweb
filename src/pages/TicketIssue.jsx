@@ -616,7 +616,8 @@ export default function TicketIssue() {
 
       </div>
 
-      <TicketFAQ isElderly={isElderly} />
+      <div className="rounded-xl border border-blue-100 bg-blue-50 p-4 mb-5"><Link to="/passenger-contract#etickets" className="text-primary font-medium hover:underline">查看電子票證暨行動支付使用說明</Link><p className="text-sm text-muted-foreground mt-1">票種、計費、鎖卡解卡及乘車優惠。</p></div>
+          <TicketFAQ isElderly={isElderly} />
 
       {/* Unknown card warning dialog */}
       <Dialog open={showUnknownWarning} onOpenChange={setShowUnknownWarning}>

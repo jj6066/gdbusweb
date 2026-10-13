@@ -6,8 +6,9 @@ import { useElderlyMode } from '@/lib/ElderlyModeContext.jsx';
 import { cn } from '@/lib/utils.js';
 
 const INFO_CARDS = [
+  {to:'/route-overview',icon:Bus,title:'路線資訊',desc:'查看營運路線、去回程站序與發車時刻',color:'text-indigo-600',bg:'bg-indigo-50'},
   {
-    to: '/about/stations',
+    to: '/station-info',
     icon: MapPin,
     title: '站場資訊',
     desc: '查看港都客運各站場位置與聯絡資訊',
@@ -17,8 +18,8 @@ const INFO_CARDS = [
   {
     to: '/route-alerts',
     icon: Megaphone,
-    title: '路線公告',
-    desc: '最新改道資訊、路線異動與活動消息',
+    title: '最新公告',
+    desc: '查看首頁同一份最新公告與營運消息',
     color: 'text-purple-600',
     bg: 'bg-purple-50',
   },
@@ -39,10 +40,10 @@ const INFO_CARDS = [
     bg: 'bg-emerald-50',
   },
   {
-    to: '/bus-search',
+    to: '/stop-info',
     icon: Bus,
     title: '站牌資訊',
-    desc: '查詢港都客運路線站牌與站序資訊',
+    desc: '搜尋站牌位置與行經路線',
     color: 'text-sky-600',
     bg: 'bg-sky-50',
   },
@@ -107,7 +108,7 @@ export default function InfoCenter() {
           </h1>
         </div>
         <p className={cn("text-muted-foreground", isElderly ? "text-lg" : "text-base")}>
-          在這裡可以快速找到站場資訊、路線公告、票卡 Q&A、失物招領及其他乘車相關資訊。
+          在這裡可以快速找到路線資訊、站牌資訊、站場資訊、最新公告、票卡 Q&A、失物招領及其他乘車相關資訊。
         </p>
       </motion.div>
 

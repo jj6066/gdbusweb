@@ -1,0 +1,42 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdtemp,rm} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {once} from 'node:events';
+import {DatabaseSync} from 'node:sqlite';
+test('員工權限、公告發布、附件、日誌與重啟保存',async()=>{
+ const temp=await mkdtemp(path.join(os.tmpdir(),'gdserver-test-')),dbPath=path.join(temp,'test.db');let child,base;
+ async function start(){child=spawn(process.execPath,['server/gdserver.mjs'],{env:{...process.env,GD_DB:dbPath,GD_PORT:'0',GD_UPLOAD_DIR:path.join(temp,'uploads')},stdio:['ignore','pipe','pipe']});let errors='';child.stderr.on('data',b=>errors+=b);base=await new Promise((resolve,reject)=>{child.stdout.on('data',b=>{const m=b.toString().match(/ready on (\d+)/);if(m)resolve('http://127.0.0.1:'+m[1])});child.on('exit',()=>reject(new Error(errors)));});}
+ const call=async(p,method='GET',body,token)=>{const r=await fetch(base+'/api'+p,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined});return {status:r.status,data:await r.json()}};
+ const ok=async(...args)=>{const r=await call(...args);assert.equal(r.status,200,JSON.stringify(r));return r.data};
+ const login=async(account,password)=>(await ok('/login','POST',{account,password})).token;
+ const stop=async()=>{const exited=once(child,'exit');child.kill();await exited};
+ try{await start();assert.equal((await call('/staff')).status,401);assert.equal((await call('/login','POST',{account:'admin',password:'wrong'})).status,401);let token=await login('admin','admin');
+ assert.equal((await call('/staff','POST',{account:'anotheradmin',name:'不允許',role:'admin',password:'test'},token)).status,400);
+ await ok('/staff','POST',{account:'teststaff',name:'測試員工',dept:'客服',role:'staff',password:'test1234',active:true},token);
+ let staffToken=await login('teststaff','test1234');assert.equal((await call('/admin/notices','GET',null,staffToken)).status,403);await ok('/password','POST',{old:'test1234',password:'new1234'},staffToken);
+ assert.equal((await call('/staff','GET',null,staffToken)).status,403);assert.equal((await call('/login-logs','GET',null,staffToken)).status,403);await ok('/logs','GET',null,staffToken);
+ const n={title:'整合測試公告',type:'服務公告',summary:'測試摘要',content:'測試內容',status:'draft',banner:0,sort:0};
+ const {id}=await ok('/admin/notices','POST',n,staffToken);assert.ok(!(await ok('/notices')).some(n=>n.id===id));
+ await ok('/admin/notices/'+id,'PUT',{...n,status:'published'},staffToken);assert.ok((await ok('/notices')).some(n=>n.id===id));assert.equal((await ok('/notices/'+id)).content,n.content);
+ assert.equal((await call('/admin/notices/'+id,'DELETE',null,token)).status,400);
+ await ok('/admin/notices/'+id,'PUT',{...n,status:'offline'},token);assert.equal((await call('/notices/'+id)).status,404);
+ const png={name:'test.png',data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j5ioAAAAASUVORK5CYII='};
+ await ok('/admin/notices/'+id,'PUT',{...n,status:'published',banner:1,imageUpload:png,uploads:[{name:'test.pdf',data:Buffer.from('%PDF-1.4\nTest').toString('base64')}]},token);
+ let pub=await ok('/notices/'+id);assert.equal(pub.banner,1);assert.equal((await fetch(base+pub.image)).status,200);assert.equal((await fetch(base+pub.external_links[0].url)).status,200);
+ const adminRows=await ok('/admin/notices','GET',null,token),row=adminRows.find(x=>x.id===id);await ok('/admin/notices/'+id,'PUT',{...row,status:'offline',keep_files:row.files.map(f=>f.id)},token);assert.equal((await fetch(base+pub.image)).status,404);
+ const future=new Date(Date.now()+60000).toISOString();await ok('/admin/notices/'+id,'PUT',{...row,status:'scheduled',pub_at:future,keep_files:row.files.map(f=>f.id)},token);assert.ok(!(await ok('/notices')).some(x=>x.id===id));
+ const db=new DatabaseSync(dbPath);db.prepare('UPDATE notice SET pub_at=? WHERE id=?').run(new Date(Date.now()-1000).toISOString(),id);db.close();assert.ok((await ok('/notices')).some(x=>x.id===id));
+ assert.equal((await call('/admin/notices','POST',{...n,status:'published',start_at:'2026-12-02',end_at:'2026-12-01'},token)).status,400);
+ await ok('/staff/teststaff','PUT',{account:'teststaff',name:'測試員工',role:'staff',active:false},token);assert.equal((await call('/logs','GET',null,staffToken)).status,401);
+ const admin=(await ok('/staff','GET',null,token)).find(x=>x.account==='admin');await ok('/staff/admin','PUT',{...admin,active:false,role:'staff'},token);assert.equal((await ok('/staff','GET',null,token)).filter(x=>x.role==='admin').length,1);
+ assert.equal((await ok('/logs?q=unlikely-query-xyz','GET',null,token)).length,0);
+ const filtered=await ok('/logs?q='+encodeURIComponent('整合測試公告'),'GET',null,token);assert.ok(filtered.length>0);assert.ok(filtered.every(l=>Object.values(l).join(' ').includes('整合測試公告')));
+ const direct=await ok('/admin/notices','POST',{...n,title:'直接發布測試',status:'published'},token);
+ const logs=await ok('/logs','GET',null,token);assert.ok(logs.some(l=>l.target===String(direct.id)&&l.action==='published'));assert.ok(logs.some(l=>l.target===String(direct.id)&&l.action==='create'));assert.ok(logs.some(l=>l.module==='notice'&&l.target===String(id)));assert.ok(logs.some(l=>l.account==='system'&&l.action==='publish'));assert.ok(!JSON.stringify(logs).includes('test1234'));
+ await ok('/logs?export=1','GET',null,token);assert.ok((await ok('/logs','GET',null,token)).some(l=>l.action==='export'));assert.ok((await ok('/login-logs','GET',null,token)).some(l=>l.ok===0));
+ await stop();await start();token=await login('admin','admin');assert.ok((await ok('/admin/notices','GET',null,token)).some(n=>n.id===id));assert.ok((await ok('/logs','GET',null,token)).length>0);
+ }finally{if(child?.exitCode===null)await stop();await rm(temp,{recursive:true,force:true})}
+});
