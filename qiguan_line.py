@@ -71,13 +71,13 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="LINE + RAG webhook service")
     parser.add_argument(
         "--ini",
-        default="qiguan.json",
+        default="gdbus.json",
         help="JSON 設定檔，例如 qiguan.json",
     )
     parser.add_argument(
         "--port",
         type=int,
-        default=7503,
+        default=5175,
         help="Webhook HTTP port，例如 8001",
     )
     args = parser.parse_args()
@@ -267,7 +267,7 @@ def ensure_chat_database() -> None:
     """Create or non-destructively extend the shared LINE audit tables."""
     CHAT_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with CHAT_DB_LOCK, sqlite3.connect(CHAT_DB_PATH, timeout=10) as conn:
-        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA journal_mode=DELETE")
         conn.execute("PRAGMA busy_timeout=10000")
         create_users_table(conn)
         migrate_users_to_knowledge_key(conn)
@@ -374,13 +374,8 @@ def initialize_knowledge(force: bool = False) -> bool:
         try:
             configure_transformers_text_only()
             from langchain_community.vectorstores import FAISS
-            from langchain_huggingface import HuggingFaceEmbeddings
+            from rag_core import embeddings
 
-            embeddings = HuggingFaceEmbeddings(
-                model_name=EMBEDDING_MODEL,
-                model_kwargs={"device": EMBEDDING_DEVICE},
-                encode_kwargs={"normalize_embeddings": True},
-            )
             _knowledge_store = FAISS.load_local(
                 str(vectorstore_path),
                 embeddings,
@@ -555,31 +550,21 @@ def ask_ollama(messages: Sequence[Dict[str, str]]) -> str:
 
 
 def answer_support_question(question: str, session_key: str) -> AnswerResult:
-    """Shared answer engine used by both website and LINE entry points."""
-    lock = _get_session_lock(session_key)
-    with lock:
+    """Website, LINE, and RAG tests share the same retrieval/generation engine."""
+    import rag_core
+    import rag_answers
+    rag_core.OLLAMA_BASE_URL = OLLAMA_BASE_URL
+    rag_core.OLLAMA_MODEL = OLLAMA_MODEL
+    rag_core.NO_INFO_ANSWER = NO_INFO_ANSWER
+    rag_answers.NO_INFO_ANSWER = NO_INFO_ANSWER
+    with _get_session_lock(session_key):
         history = get_session_history(session_key)
-        context, sources = retrieve_knowledge(_retrieval_query(question, history))
-        if not context:
-            remember_exchange(session_key, question, NO_INFO_ANSWER)
-            return AnswerResult(answer=NO_INFO_ANSWER, sources=[])
-
-        effective_system_prompt = "\n\n".join(
-            part for part in (_knowledge_system_prompt, DEFAULT_SYSTEM_PROMPT) if part
-        )
-        messages = []
-        if effective_system_prompt:
-            messages.append({"role": "system", "content": effective_system_prompt})
-        messages.extend(history)
-        messages.append(
-            {
-                "role": "user",
-                "content": f"<context>\n{context}\n</context>\n\n<question>\n{question}\n</question>",
-            }
-        )
-        answer = ask_ollama(messages)
+        initialize_knowledge()
+        effective_prompt = "\n\n".join(p for p in (_knowledge_system_prompt, DEFAULT_SYSTEM_PROMPT) if p)
+        result = rag_answers.grounded_answer(question, _knowledge_store, RETRIEVAL_K, system_prompt=effective_prompt, conversation_history=history)
+        answer = result.get("answer") or NO_INFO_ANSWER
         remember_exchange(session_key, question, answer)
-        return AnswerResult(answer=answer, sources=sources)
+        return AnswerResult(answer=answer, sources=list(dict.fromkeys(s["name"] for s in result.get("sources", []))))
 
 
 def get_web_chat_cors_headers() -> Dict[str, str]:

@@ -1,0 +1,13 @@
+flask
+requests
+line-bot-sdk
+langchain-community
+langchain-core
+langchain-huggingface
+langchain-text-splitters
+sentence-transformers
+faiss-cpu
+PyPDF2
+pdfplumber
+PyMuPDF
+pytesseract

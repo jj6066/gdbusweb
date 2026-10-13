@@ -41,3 +41,8 @@ gdbusweb.zip
 /dist-admin/
 
 /node_modules/.vite-admin/
+
+.venv-ai/
+.ai-cache/
+knowledges/
+knowledge_upload_staging/

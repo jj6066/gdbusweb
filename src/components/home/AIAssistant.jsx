@@ -682,6 +682,19 @@ export default function AIAssistant() {
     setLoading(true);
 
     const { phase, caseCategory, draft } = chatState;
+    if (phase === 'idle') {
+      try {
+        let sessionId=sessionStorage.getItem('gd_ai_session');
+        if(!sessionId){sessionId=crypto.randomUUID();sessionStorage.setItem('gd_ai_session',sessionId)}
+        const response=await fetch('/gdbus/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text,session_id:sessionId})});
+        const result=await response.json();
+        if(!response.ok||!result.ok)throw new Error(result.error||'AI 服務暫時無法使用');
+        addMsg('assistant',result.answer);
+      } catch(error){addMsg('assistant',error.message||'AI 服務暫時無法使用，請稍後再試。')}
+      finally {setLoading(false)}
+      return;
+    }
+
 
     // ── 追蹤查詢流程 ──
     if (phase === 'tracking') {

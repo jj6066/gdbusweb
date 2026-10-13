@@ -12,15 +12,17 @@
   "video_title": "您可以這樣問我",
   "video_url": "https://youtu.be/f4zy-sy5aDE",
   "ollama_base_url": "http://172.17.0.1:11434",
-  "line_url": "http://127.0.0.1:8001/qiguan/api/reload",
+  "line_url": "http://127.0.0.1:5175/gdbus/api/reload",
   "voice_duration": "5",
   "step_duration": "5",
   "controler_ip": "192.168.0.18",
   "controler_port": "7791",
   "chat_db": "gdbus.db",
-  "faiss": "",
+  "faiss": "kb_63ee15467eb9",
   "LINE_CHANNEL_ACCESS_TOKEN": "18tY6No3Hz5Mu5Z3r4bxzUqCGYzu3xxg1KM9bPIDtQ3Csa0V/Qkm9RCeXSckpx4NmemdP9A3wDm4NlYpI8CSa23fetThPrirI3dEUlIh3eG9mNUBEQ2YXXodN8/7amX7h2TcTJpo/DDT00QSck4zwQdB04t89/1O/w1cDnyilFU=",
   "LINE_CHANNEL_SECRET": "9f4a284731b718969b86a26034f2483d",
   "GOOGLE_MAPS_API_KEY": "AIzaSyDVOfIMRlvST1CrQEMZr0AAqS_P5jhTLMI",
-  "OPENAI_API_KEY": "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"
+  "OPENAI_API_KEY": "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",
+  "ollama_model": "nemotron-3.5-lightning:latest",
+  "ssas_line_log": "logs/gdbus-line.log"
 }

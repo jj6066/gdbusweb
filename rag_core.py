@@ -107,7 +107,7 @@ def build_embeddings() -> HuggingFaceEmbeddings:
     try:
         return HuggingFaceEmbeddings(
             model_name=EMBEDDING_MODEL,
-            model_kwargs={"device": "cuda"},
+            model_kwargs={"device": os.getenv("RAG_EMBEDDING_DEVICE", "cuda")},
             encode_kwargs={
                 "normalize_embeddings": True,
                 "batch_size": 64,

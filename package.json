@@ -15,7 +15,8 @@
     "build:admin": "vite build --config vite.admin.config.js",
     "dev:api": "node server/gdserver.mjs",
     "test:server": "node --test server/gdserver.test.mjs server/operations.test.mjs",
-    "dev:all": "node scripts/dev.mjs all"
+    "dev:all": "node scripts/dev.mjs all",
+    "dev:ai": ".venv-ai/bin/python scripts/ai-services.py"
   },
   "dependencies": {
     "@hello-pangea/dnd": "^17.0.0",
