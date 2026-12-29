@@ -1,13 +1,13 @@
 /**
  * useGDBusRoutes — 港都客運路線資料共用 hook
  *
- * 使用 gdbusRouteOptions 作為唯一前台路線清單來源。
+ * 使用 PostgreSQL 公開路線 API 作為選項來源。
  * 所有下拉式選單、小港 AI 路線選項都使用同一份資料。
  *
  * 提供：
  *   routes               → [{ id, name }] 供下拉選單使用（依 sort_order 排序）
  *   loading              → 載入狀態
- *   getRouteList()       → 取得完整 gdbusRouteOptions 清單
+ *   getRouteList()       → 取得資料庫路線清單
  *   resolveRoute(input)  → 解析使用者輸入，回傳 { valid, routeName, candidates, needSelection }
  *   fetchDirections(name)→ 取得指定路線的方向清單
  *   fetchStops(name)     → 取得指定路線的站牌清單
@@ -16,21 +16,23 @@
 import { useState, useEffect, useRef } from 'react';
 import { base44 } from '@/api/base44Client.js';
 import { fuzzyMatchRoute } from '@/lib/routeNormalizer.js';
-import { gdbusRouteOptions, findRouteOption } from '@/lib/gdbusRouteOptions.js';
+import {loadServiceData} from '../lib/serviceStops.js';
 
 export function useGDBusRoutes() {
   const [routes, setRoutes] = useState([]);
   const [loading, setLoading] = useState(true);
-  const _stopCache = useRef({});
+  const options = useRef([]);
 
   useEffect(() => {
-    // 使用靜態清單，不需非同步載入
-    setRoutes(gdbusRouteOptions.map(r => ({ id: r.route_display_name, name: r.route_display_name })));
-    setLoading(false);
+    let alive=true;
+    loadServiceData('routes').then(rows=>{
+      if(!alive)return;
+      options.current=rows.map((r,i)=>({route_option_id:String(r.id),route_code:r.name,route_display_name:r.name,aliases:[],sort_order:i}));
+      setRoutes(rows.map(r=>({id:r.name,name:r.name})));
+    }).catch(()=>{if(alive)setRoutes([]);}).finally(()=>{if(alive)setLoading(false);});
+    return()=>{alive=false;};
   }, []);
-
-  /** 取得港都客運路線清單（gdbusRouteOptions） */
-  const getRouteList = async () => gdbusRouteOptions;
+  const getRouteList = async () => options.current;
 
   /**
    * 解析使用者輸入的路線字串
@@ -43,7 +45,7 @@ export function useGDBusRoutes() {
    */
   const resolveRoute = async (userInput) => {
     if (!userInput) return { valid: false, candidates: [], needSelection: false };
-    const result = fuzzyMatchRoute(userInput, gdbusRouteOptions);
+    const result = fuzzyMatchRoute(userInput, options.current);
     if (!result) return { valid: false, candidates: [], needSelection: false };
     if (result.routeName) {
       return { valid: true, routeName: result.routeName, candidates: result.candidates, needSelection: false };
@@ -52,49 +54,13 @@ export function useGDBusRoutes() {
   };
 
   /**
-   * 依 route_display_name 查詢 BusStop 站牌資料
+   * 依資料庫路線名稱查詢站牌關聯
    * 支線（有 route_variant）僅用精確 route_name 比對，不回退到主線
-   * 主線可回退到 route_original / route_code 比對
+   * 只按資料庫路線名稱精確比對，不合併其他路線
    */
   const queryBusStops = async (routeDisplayName) => {
-    const option = findRouteOption(routeDisplayName);
-    if (!option) return [];
-    const isVariant = !!option.route_variant;
-    const cacheKey = routeDisplayName;
-    if (_stopCache.current[cacheKey]) return _stopCache.current[cacheKey];
-
-    let records = [];
-    // 1. 精確 route_name 比對
-    try {
-      records = await base44.entities.BusStop.filter({ route_name: routeDisplayName });
-    } catch { records = []; }
-
-    // 2. 支線：合併主線（route_code）缺少的方向，確保方向下拉顯示完整
-    if (isVariant && records.length > 0) {
-      try {
-        const parentRecords = await base44.entities.BusStop.filter({ route_original: option.route_code, company: '港都客運' });
-        const variantDirs = new Set(records.map(r => r.direction_type));
-        const parentOnlyDirs = parentRecords.filter(r => !variantDirs.has(r.direction_type));
-        records = [...records, ...parentOnlyDirs];
-      } catch { /* ignore */ }
-    }
-
-    // 3. 主線回退：route_original 比對（支線不回退，避免主線站牌套到支線）
-    if (records.length === 0 && !isVariant) {
-      try {
-        records = await base44.entities.BusStop.filter({ route_original: option.route_code, company: '港都客運' });
-      } catch { records = []; }
-    }
-
-    // 4. 主線回退：route_name 比對 route_code
-    if (records.length === 0 && !isVariant && option.route_code !== routeDisplayName) {
-      try {
-        records = await base44.entities.BusStop.filter({ route_name: option.route_code });
-      } catch { records = []; }
-    }
-
-    _stopCache.current[cacheKey] = records;
-    return records;
+    if (!routeDisplayName) return [];
+    return base44.entities.BusStop.filter({route_name:routeDisplayName});
   };
 
   /**
@@ -132,7 +98,7 @@ export function useGDBusRoutes() {
       return {
         directionType: dir.directionType,
         directionName: dir.directionName,
-        displayLabel: displayLabel || '方向資料待補',
+        displayLabel: displayLabel || dir.directionLabel || '方向資料待補',
       };
     });
   };

@@ -221,7 +221,7 @@ export default function TripPlanner({ isElderly }) {
 
   // Load a sample of bus stops for internal matching
   useEffect(() => {
-    base44.entities.BusStop.list('-created_date', 3700).then(records => {
+    base44.entities.BusStop.list('stop_order', 0).then(records => {
       const seen = new Set();
       const unique = [];
       records.forEach(r => {

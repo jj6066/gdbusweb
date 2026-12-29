@@ -4,7 +4,7 @@ import json,os,pathlib,socket,subprocess
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 config=json.loads((ROOT/'gdbus.json').read_text())
 env=os.environ.copy()
-env.update({'RAG_EMBEDDING_DEVICE':'cpu','RAG_RERANKER_DEVICE':'cpu','SSAS_EMBEDDING_DEVICE':'cpu','HF_HOME':str(ROOT/'.ai-cache'),'OLLAMA_BASE_URL':config['ollama_base_url'],'OLLAMA_MODEL':config.get('ollama_model','nemotron-3.5-lightning:latest'),'SSAS_LINE_LOG_PATH':str(ROOT/'logs/gdbus-line.log')})
+env.update({'RAG_EMBEDDING_DEVICE':'cuda','RAG_RERANKER_DEVICE':'cuda','SSAS_EMBEDDING_DEVICE':'cuda','HF_HOME':str(ROOT/'.ai-cache'),'OLLAMA_BASE_URL':config['ollama_base_url'],'OLLAMA_MODEL':config.get('ollama_model','nemotron-3.5-lightning:latest'),'SSAS_LINE_LOG_PATH':str(ROOT/'logs/gdbus-line.log')})
 (ROOT/'logs').mkdir(exist_ok=True)
 for file,port,label in [('qiguan_ragmain.py',5174,'rag'),('qiguan_line.py',5175,'line')]:
     with socket.socket() as sock:

@@ -1,0 +1,22 @@
+[Unit]
+Description=GDBUS Web and AI services
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=eric
+Group=eric
+WorkingDirectory=/var/www/gdbusweb
+Environment=GDBUS_MANAGE_GATEWAY=false
+Environment=PYTHONNOUSERSITE=1
+Environment=PYTHONPATH=/var/www/gdbusweb/.venv-ai/lib/python3.12/site-packages
+Environment=PATH=/home/eric/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/eric/anaconda3/envs/earth/bin/python -m supervisor.supervisord -c /var/www/gdbusweb/deploy/supervisord.host.conf
+Restart=on-failure
+RestartSec=5
+KillSignal=TERM
+TimeoutStopSec=45
+
+[Install]
+WantedBy=multi-user.target

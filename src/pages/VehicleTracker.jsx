@@ -46,7 +46,7 @@ export default function VehicleTracker() {
   const lastRef = useRef(null);
 
   useEffect(() => {
-    base44.entities.BusStop.list('-created_date', 3700).then(records => {
+    base44.entities.BusStop.list('stop_order', 0).then(records => {
       const seen = new Set();
       const routes = [];
       records.forEach(r => {

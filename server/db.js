@@ -1,24 +1,22 @@
-// 🐘 PostgreSQL 連線配置 (gdbus_app 權限帳號)
-require('dotenv').config();
-
-const { Pool } = require('pg');
-
-// 從環境變數讀取資料庫連線字串
-// 預設值適用於 Docker 開發環境：host.docker.internal:5432/gdbus
-const connectionString = process.env.DATABASE_URL || 
-  `postgresql://gdbus_app:${process.env.POSTGRES_PASSWORD || 'admin'}@host.docker.internal:5432/gdbus?sslmode=disable`;
-
-// 建立連線池
+// Legacy CommonJS entry point, kept for older modules. The active API imports
+// server/pg.mjs and both connect to the dedicated PostgreSQL gdserver database.
+const fs = require('node:fs');
+const path = require('node:path');
+const envPath = path.resolve(__dirname, '../.env.postgres');
+try {
+  for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+    const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+    if (match && process.env[match[1]] === undefined) process.env[match[1]] = match[2];
+  }
+} catch {}
+const {Pool} = require('pg');
 const pool = new Pool({
-  connectionString,
-  // 生產環境建議啟用 connectionTimeoutMillis
-  connectionTimeoutMillis: 2000,
+  host: process.env.PGHOST || '127.0.0.1',
+  port: Number(process.env.PGPORT || 5432),
+  database: process.env.PGDATABASE || 'gdserver',
+  user: process.env.PGUSER || 'gdbus_app',
+  password: process.env.PGPASSWORD,
+  connectionTimeoutMillis: 5000,
 });
-
-// 清理連線 (應用程式結束時)
-pool.on('error', (err) => {
-  console.error('⚠️ PostgreSQL 連線池錯誤:', err);
-  process.exit(-1);
-});
-
-module.exports = { pool };
+pool.on('error', error => console.error('PostgreSQL pool error:', error));
+module.exports = {pool};

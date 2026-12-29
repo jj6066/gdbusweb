@@ -18,7 +18,7 @@ export default function CustomerService() {
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <a href="tel:0800-GDBUS">
+        <a href="tel:+88673661986">
           <Button
             variant="outline"
             className={cn(

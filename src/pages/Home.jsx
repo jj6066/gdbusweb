@@ -1,13 +1,10 @@
 import React from 'react';
-import { useElderlyMode } from '@/lib/ElderlyModeContext.jsx';
-import { cn } from '@/lib/utils.js';
 import CustomerService from '@/components/home/CustomerService.jsx';
 import HeroBannerSlider from '@/components/home/HeroBannerSlider.jsx';
 import AnnouncementPanel from '@/components/home/AnnouncementPanel.jsx';
-import AIAssistant from '@/components/home/AIAssistant.jsx';
+import StandardQA from '@/components/home/StandardQA.jsx';
 
 export default function Home() {
-  const { isElderly } = useElderlyMode();
 
   return (
     <div className="w-full">
@@ -52,13 +49,13 @@ export default function Home() {
       {/* ── Below-fold content ── */}
       <div className="px-6 py-6 space-y-6">
 
-        {/* AI Assistant */}
-        <div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.18 }}>
-          <AIAssistant />
+        {/* Standard questions and answers */}
+        <div>
+          <StandardQA />
         </div>
 
         {/* Customer service */}
-        <div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.3 }}>
+        <div>
           <CustomerService />
         </div>
 

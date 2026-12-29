@@ -5,7 +5,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, Info } from 'lucide-react';
-import { QA_BY_CATEGORY } from '@/lib/AIKnowledgeBase.js';
+import {useStandardAnswers} from '@/lib/useStandardAnswers';
 
 const Btn = ({ onClick, disabled, className, children }) => (
   <button type="button" onClick={onClick} disabled={disabled} className={className}>{children}</button>
@@ -33,6 +33,7 @@ export default function MessageBubbleActions({
   setLoading,
   fareCheckIntro,
 }) {
+  const {groups:QA_BY_CATEGORY,isLoading:qaLoading,error:qaError}=useStandardAnswers();
   return (
     <>
       {/* QA 分類選單面板 */}
@@ -53,6 +54,9 @@ export default function MessageBubbleActions({
         return (
           <div className="mt-2 space-y-1.5">
             <p className="text-xs text-muted-foreground mb-1">請選擇您遇到的問題類型：</p>
+            {qaLoading&&<p className="text-xs text-muted-foreground">常見問題載入中…</p>}
+            {qaError&&<p role="alert" className="text-xs text-red-600">{qaError.message}</p>}
+            {!qaLoading&&!qaError&&!qaList.length&&<p className="text-xs text-muted-foreground">此分類尚未提供標準問答，可直接輸入問題詢問小港。</p>}
             <div className="flex flex-col gap-1.5">
               {qaList.map(qa => (
                 <button

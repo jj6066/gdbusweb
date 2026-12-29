@@ -1,3 +1,5 @@
+import {uploadAttachmentFiles,validateAttachmentSelection} from '@/lib/uploadAttachments.js';
+import {useCaseStops} from '@/hooks/useCaseStops.js';
 import React, { useState, useEffect } from 'react';
 import { CreditCard, Upload, CheckCircle, Copy, ArrowLeft, Loader2, AlertTriangle, Info } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -15,8 +17,7 @@ import { cardTypes, rfCategories } from '@/lib/sampleData.js';
 import { toast } from 'sonner';
 import TicketFAQ from '@/components/ticket/TicketFAQ.jsx';
 import DuplicateChargeWizard from '@/components/ticket/DuplicateChargeWizard.jsx';
-import { useGDBusRoutes } from '@/hooks/useGDBusRoutes.js';
-import { useRouteDirections } from '@/hooks/useRouteDirections.js';
+import { useServiceRoutes } from '@/hooks/useCaseStops.js';
 import ContactFields from '@/components/forms/ContactFields.jsx';
 import { createCustomerCase } from '@/lib/createCustomerCase.js';
 import CardNumberHint from '@/components/forms/CardNumberHint.jsx';
@@ -55,16 +56,16 @@ const EMPTY_FORM = {
 
 export default function TicketIssue() {
   const { isElderly } = useElderlyMode();
-  const { routes, loading: loadingRoutes, fetchStops, fetchStopsByDirection } = useGDBusRoutes({ gdbuOnly: true });
+  const { routes, loading: loadingRoutes } = useServiceRoutes();
 
   const [form, setForm] = useState(EMPTY_FORM);
   const [errors, setErrors] = useState({});
+  const [attachments,setAttachments]=useState([]);
+  const addAttachments=files=>{try{setAttachments(validateAttachmentSelection([...attachments,...Array.from(files||[])]))}catch(error){toast.error(error.message)}};
   const [submitted, setSubmitted] = useState(false);
   const [caseNumber, setCaseNumber] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [routeStops, setRouteStops] = useState([]);
-  const [loadingStops, setLoadingStops] = useState(false);
-  const { directions, loading: loadingDirections } = useRouteDirections(form.route);
+  const {stops:routeStops, loading:loadingStops,error:stopError,retry:retryStops} = useCaseStops(form.route);
 
   // Wizard state: null = not shown | 'wizard' = showing wizard | 'form' = wizard done, show full form
   const [wizardPhase, setWizardPhase] = useState(null);
@@ -104,8 +105,7 @@ export default function TicketIssue() {
       update('directionLabel', '');
       update('boardingStop', '');
       update('alightingStop', '');
-      setRouteStops([]);
-    } else {
+      } else {
       setWizardPhase(null);
     }
   };
@@ -126,14 +126,6 @@ export default function TicketIssue() {
       wizardData.issueType
     );
     const autoDesc = `乘客反映${wizardData.issueType}。系統已先進行扣款初步確認：路線為 ${wizardData.route}，方向為 ${wizardData.directionLabel || '未提供'}，上車站為 ${wizardData.boardingStop}，下車站為 ${wizardData.alightingStop}${wizardData.chargeCount ? `，顯示扣款次數為${wizardData.chargeCount}` : ''}${wizardData.chargedAmount ? `，扣款金額為 ${wizardData.chargedAmount} 元` : ''}${wizardData.cardType ? `，票卡類型為${wizardData.cardType}` : ''}。${matrixDesc || `初步判斷結果：${wizardData.fareCheckReason}`}乘客仍選擇建立票卡問題案件，請客服人員協助查詢。`;
-
-    // Load stops for the selected route + direction
-    setLoadingStops(true);
-    const stops = wizardData.direction
-      ? await fetchStopsByDirection(wizardData.route, wizardData.direction)
-      : await fetchStops(wizardData.route);
-    setRouteStops(stops.map(s => typeof s === 'string' ? { stop_name: s, stop_order: null } : s));
-    setLoadingStops(false);
 
     setForm(prev => ({
       ...prev,
@@ -164,29 +156,10 @@ export default function TicketIssue() {
 
   const handleRouteChange = async (routeName) => {
     update('route', routeName);
-    update('direction', '');
-    update('directionLabel', '');
     update('boardingStop', '');
     update('alightingStop', '');
-    setRouteStops([]);
   };
 
-  // 當方向變更時，載入該方向的站牌（含站序）
-  const handleDirectionChange = async (directionType) => {
-    const dir = directions.find(d => d.directionType === directionType);
-    update('direction', directionType);
-    update('directionLabel', dir?.displayLabel || '');
-    update('boardingStop', '');
-    update('alightingStop', '');
-    if (form.route && directionType) {
-      setLoadingStops(true);
-      const stops = await fetchStopsByDirection(form.route, directionType);
-      setRouteStops(stops);
-      setLoadingStops(false);
-    } else {
-      setRouteStops([]);
-    }
-  };
 
   const idLastFourError = (() => {
     const v = form.id_last_four;
@@ -201,17 +174,21 @@ export default function TicketIssue() {
     if (!/^\d{4}$/.test(v.trim())) return '請輸入 4 碼數字，格式為 MMDD，例如 0101。';
     const mm = parseInt(v.slice(0, 2), 10);
     const dd = parseInt(v.slice(2, 4), 10);
-    if (mm < 1 || mm > 12 || dd < 1 || dd > 31) return '請確認月份（01-12）與日期（01-31）格式正確，例如 0101。';
+    if (mm < 1 || mm > 12 || dd < 1 || dd > [31,29,31,30,31,30,31,31,30,31,30,31][mm-1]) return '請確認月份（01-12）與日期（01-31）格式正確，例如 0101。';
     return '';
   })();
 
   const [showUnknownWarning, setShowUnknownWarning] = useState(false);
 
   const doSubmit = async () => {
+    if (submitting) return;
     setErrors({});
     setSubmitting(true);
+    try {
     const { case_number } = await createCustomerCase({
       case_type: 'RF',
+      attachments: await uploadAttachmentFiles(attachments),
+      charged_amount: form.chargedAmount,
       case_source: 'manual_form',
       contact_name: form.passenger_name,
       contact_phone: form.phone,
@@ -233,11 +210,13 @@ export default function TicketIssue() {
     });
     setCaseNumber(case_number);
     setSubmitted(true);
-    setSubmitting(false);
+    } catch (error) { toast.error(error.message || '案件送出失敗，請稍後再試。'); }
+    finally { setSubmitting(false); }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     if (!form.issueType) { toast.error('請選擇問題類型。'); return; }
     if (wizardPhase === 'wizard') { toast.error('為了協助您確認扣款狀況，請先完成上方的小港扣款初步確認，或改選其他票卡問題類型。'); return; }
     if (showCardNumber && !form.cardNumber?.trim()) { toast.error('請填寫卡片號碼。'); return; }
@@ -452,47 +431,34 @@ export default function TicketIssue() {
                     </Select>
                   </div>
                   <DirectionField
-                    directions={directions}
-                    loading={loadingDirections}
                     value={form.direction}
-                    onChange={(v) => {
-                      if (directions.length > 0) {
-                        handleDirectionChange(v);
-                      } else {
-                        update('direction', v);
-                        update('directionLabel', v);
-                        update('boardingStop', '');
-                        update('alightingStop', '');
-                        setRouteStops([]);
-                      }
-                    }}
+                    onChange={v => update('direction', v)}
                     onLabelChange={v => update('directionLabel', v)}
-                    disabled={!form.route}
-                    isElderly={isElderly}
+                        isElderly={isElderly}
                   />
                 </div>
 
                 {/* Stops */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <StopField
+                  <StopField key={form.route+"上車站牌"}
                     label="上車站牌"
                     stops={routeStops}
-                    loading={loadingStops}
+                    loading={loadingStops} error={stopError} retry={retryStops}
                     value={form.boardingStop}
                     onChange={v => update('boardingStop', v)}
-                    disabled={!form.route || !form.direction}
+                    disabled={false}
                     isElderly={isElderly}
-                    placeholder={!form.route ? "請先選擇路線" : !form.direction ? "請先選擇方向" : "請選擇上車站牌..."}
+                    placeholder="請選擇上車站牌..."
                   />
-                  <StopField
+                  <StopField key={form.route+"下車站牌"}
                     label="下車站牌"
                     stops={routeStops}
-                    loading={loadingStops}
+                    loading={loadingStops} error={stopError} retry={retryStops}
                     value={form.alightingStop}
                     onChange={v => update('alightingStop', v)}
-                    disabled={!form.route || !form.direction}
+                    disabled={false}
                     isElderly={isElderly}
-                    placeholder={!form.route ? "請先選擇路線" : !form.direction ? "請先選擇方向" : "請選擇下車站牌..."}
+                    placeholder="請選擇下車站牌..."
                   />
                 </div>
 
@@ -517,10 +483,10 @@ export default function TicketIssue() {
                 })()}
 
                 {/* 站牌資料待補提示 */}
-                {form.route && form.direction && !loadingStops && routeStops.length === 0 && (
+                {form.route && !loadingStops && !stopError && routeStops.length === 0 && (
                   <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 flex items-start gap-2">
                     <Info className="h-4 w-4 text-amber-500 mt-0.5 shrink-0" />
-                    <p className={cn("text-amber-700", isElderly ? "text-sm" : "text-xs")}>此方向站牌資料待補。您仍可以送出案件，由客服人員協助查詢。</p>
+                    <p className={cn("text-amber-700", isElderly ? "text-sm" : "text-xs")}>此路線在資料庫尚無站牌關聯。您仍可以送出案件，由客服人員協助查詢。</p>
                   </div>
                 )}
 
@@ -573,11 +539,11 @@ export default function TicketIssue() {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="space-y-2">
                     <Label className={cn(isElderly && "text-base")}>日期 *</Label>
-                    <Input type="date" value={form.date} onChange={e => update('date', e.target.value)} className={cn("rounded-xl", fieldClass)} />
+                    <Input type="date" value={form.date} onInput={e => update('date', e.target.value)} className={cn("rounded-xl", fieldClass)} />
                   </div>
                   <div className="space-y-2">
                     <Label className={cn(isElderly && "text-base")}>時間 *</Label>
-                    <Input type="time" value={form.time} onChange={e => update('time', e.target.value)} className={cn("rounded-xl", fieldClass)} />
+                    <Input type="time" value={form.time} onInput={e => update('time', e.target.value)} className={cn("rounded-xl", fieldClass)} />
                   </div>
                   <div className="space-y-2">
                     <Label className={cn(isElderly && "text-base")}>扣款金額</Label>
@@ -594,10 +560,13 @@ export default function TicketIssue() {
                 {/* Upload */}
                 <div className="space-y-2">
                   <Label className={cn(isElderly && "text-base")}>收據 / 截圖（選填）</Label>
-                  <div className="border-2 border-dashed border-border rounded-xl p-6 text-center cursor-pointer hover:border-primary/40 transition-colors">
+                  <label onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();addAttachments(e.dataTransfer.files)}} className="block border-2 border-dashed border-border rounded-xl p-6 text-center cursor-pointer hover:border-primary/40 transition-colors">
                     <Upload className="w-7 h-7 mx-auto mb-2 text-muted-foreground/40" />
                     <p className={cn("text-muted-foreground", isElderly ? "text-base" : "text-sm")}>上傳收據或截圖</p>
-                  </div>
+                    <p className="text-xs text-muted-foreground">每檔 10 MB，最多 5 檔、合計 25 MB；支援圖片及 PDF</p>
+                    <input type="file" className="hidden" multiple accept=".jpg,.jpeg,.png,.gif,.webp,.heic,.heif,.pdf" onChange={e=>{addAttachments(e.target.files);e.target.value=''}}/>
+                  </label>
+                  {attachments.map((file,i)=><div key={i} className="flex items-center gap-2 text-sm"><span>{file.name}</span><button type="button" aria-label={'移除附件 '+file.name} onClick={()=>setAttachments(prev=>prev.filter((_,j)=>j!==i))}>移除</button></div>)}
                 </div>
 
                 {/* Contact */}
@@ -640,7 +609,7 @@ export default function TicketIssue() {
       </Dialog>
 
       {/* Success dialog */}
-      <Dialog open={submitted} onOpenChange={setSubmitted}>
+      <Dialog open={submitted} onOpenChange={open=>{setSubmitted(open);if(!open){setForm(EMPTY_FORM);setAttachments([]);setWizardPhase(null);setFareSegmentHint(null)}}}>
         <DialogContent className="rounded-2xl max-w-md">
           <DialogHeader className="text-center">
             <div className="w-16 h-16 rounded-full bg-emerald-100 flex items-center justify-center mx-auto mb-4">
@@ -668,9 +637,8 @@ export default function TicketIssue() {
           </p>
           <Button className="w-full rounded-xl mt-1" onClick={() => {
             setSubmitted(false);
-            setForm(EMPTY_FORM);
-            setRouteStops([]);
-          }}>
+            setForm(EMPTY_FORM);setAttachments([]);setWizardPhase(null);setFareSegmentHint(null);
+                  }}>
             完成
           </Button>
         </DialogContent>

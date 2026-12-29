@@ -1,6 +1,8 @@
+import {loadServiceData} from '../lib/serviceStops.js';
+import {caseRequest} from '../lib/customerCases.js';
 // Base44 SDK 脫離 - 本機模擬層
 // 此檔案提供本地開發所需的 mock base44 API 介面
-// 所有方法返回模擬資料，不會進行真實的 API 呼叫
+// 站牌與客服案件讀取資料庫 API；其他舊介面仍逐步遷移。
 
 /**
  * 登入認證狀態的儲存鍵
@@ -129,114 +131,23 @@ const base44Auth = {
  *           base44.entities.LostItem.list/filter/create/update
  */
 export const base44Entities = {
-  /** BusStop 實體 - list */
-  async listBusStops(sortBy = '-created_date', limit = 3700) {
-    let data = JSON.parse(localStorage.getItem('gdbusweb_busstops_data') || '[]');
-    
-    // 排序
-    const reverse = sortBy.startsWith('-');
-    data.sort((a, b) => {
-      const aDate = new Date(a.created_date).getTime();
-      const bDate = new Date(b.created_date).getTime();
-      return reverse ? bDate - aDate : aDate - bDate;
-    });
-    return limit ? data.slice(0, limit) : data;
+  /** PostgreSQL-backed compatibility adapter: no localStorage station data. */
+  async listBusStops(sortBy = '-created_date', limit = 0) {
+    const rows=await loadServiceData('bus-stops');
+    return limit ? rows.slice(0,limit) : rows;
   },
-
-  /** BusStop 實體 - filter */
   async filterBusStops(filters = {}) {
-    let data = JSON.parse(localStorage.getItem('gdbusweb_busstops_data') || '[]');
-    
-    if (filters.route_name) {
-      data = data.filter(s => s.route_name && s.route_name.includes(filters.route_name));
-    }
-    if (filters.company) {
-      data = data.filter(s => s.company && s.company.includes(filters.company));
-    }
-    if (filters.route_original) {
-      data = data.filter(s => s.route_original && s.route_original.includes(filters.route_original));
-    }
-    
-    return data;
+    const rows=await loadServiceData('bus-stops');
+    return rows.filter(row=>Object.entries(filters).every(([key,value])=>value==null || value==='' || String(row[key]??'')===String(value)));
   },
+  async createBusStop() { throw new Error('請至後臺站牌管理新增資料'); },
+  async updateBusStop() { throw new Error('請至後臺站牌管理更新資料'); },
 
-  /** BusStop 實體 - create */
-  async createBusStop(stopData) {
-    const stops = JSON.parse(localStorage.getItem('gdbusweb_busstops_data') || '[]');
-    const newStop = {
-      id: Date.now().toString(),
-      created_date: new Date().toISOString(),
-      ...stopData
-    };
-    stops.push(newStop);
-    localStorage.setItem('gdbusweb_busstops_data', JSON.stringify(stops));
-    return newStop;
-  },
-
-  /** BusStop 實體 - update */
-  async updateBusStop(id, updatedData) {
-    const stops = JSON.parse(localStorage.getItem('gdbusweb_busstops_data') || '[]');
-    const index = stops.findIndex(s => s.id === id);
-    if (index === -1) throw new Error(`BusStop with id ${id} not found`);
-    
-    stops[index] = { ...stops[index], ...updatedData, updated_date: new Date().toISOString() };
-    localStorage.setItem('gdbusweb_busstops_data', JSON.stringify(stops));
-    return stops[index];
-  },
-
-  /** ServiceCase 實體 - list */
   async listServiceCases(filters = {}) {
-    let data = JSON.parse(localStorage.getItem('gdbusweb_service_cases') || '[]');
-    
-    if (filters.case_number) {
-      data = data.filter(c => c.case_number && c.case_number.includes(filters.case_number));
-    }
-    if (filters.status) {
-      data = data.filter(c => c.status && c.status.includes(filters.status));
-    }
-    if (filters.route) {
-      data = data.filter(c => c.route && c.route.includes(filters.route));
-    }
-    if (filters.contact_phone) {
-      data = data.filter(c => c.contact_phone && c.contact_phone.includes(filters.contact_phone));
-    }
-    
-    // 排序：新的在前
-    data.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-    
-    return data;
+    return caseRequest(filters.case_number ? '/track' : '/recover', filters);
   },
-
-  /** ServiceCase 實體 - create */
-  async createServiceCase(caseData) {
-    const cases = JSON.parse(localStorage.getItem('gdbusweb_service_cases') || '[]');
-    const newCase = {
-      id: Date.now().toString(),
-      case_number: caseData.case_number || `CASE-${Date.now()}`,
-      status: 'open',
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      ...caseData
-    };
-    cases.push(newCase);
-    localStorage.setItem('gdbusweb_service_cases', JSON.stringify(cases));
-    return newCase;
-  },
-
-  /** ServiceCase 實體 - update */
-  async updateServiceCase(id, updates) {
-    const cases = JSON.parse(localStorage.getItem('gdbusweb_service_cases') || '[]');
-    const index = cases.findIndex(c => c.id === id);
-    if (index === -1) throw new Error(`ServiceCase with id ${id} not found`);
-    
-    cases[index] = { 
-      ...cases[index], 
-      ...updates, 
-      updated_at: new Date().toISOString() 
-    };
-    localStorage.setItem('gdbusweb_service_cases', JSON.stringify(cases));
-    return cases[index];
-  },
+  async createServiceCase(data) { return caseRequest('', data); },
+  async updateServiceCase() { throw new Error('請至後臺客服管理處理案件'); },
 
   /** RouteFareMatrix 實體 - list/filter */
   async listRouteFareMatrix(filters = {}) {
@@ -430,18 +341,6 @@ export const base44SeedData = {
         }
       ];
       localStorage.setItem(announcementsKey, JSON.stringify(defaultAnnouncements));
-    }
-    
-    // 建立預設站牌（如果還不存在）
-    const busstopsKey = 'gdbusweb_busstops_data';
-    if (!localStorage.getItem(busstopsKey)) {
-      const defaultStops = [
-        { id: '1', route_name: '101', company: '港都客運', station_name: '中央車站', direction_type: '上行', created_date: new Date().toISOString() },
-        { id: '2', route_name: '305', company: '港都客運', station_name: '科技園區總站', direction_type: '上行', created_date: new Date().toISOString() },
-        { id: '3', route_name: '50', company: '港都客運', station_name: '五福幹線終點站', direction_type: '下行', created_date: new Date().toISOString() },
-        { id: '4', route_name: '408', company: '港都客運', station_name: '購物中心總站', direction_type: '上行', created_date: new Date().toISOString() }
-      ];
-      localStorage.setItem(busstopsKey, JSON.stringify(defaultStops));
     }
     
     // 建立預設票價資料（如果還不存在）

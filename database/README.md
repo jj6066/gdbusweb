@@ -1,30 +1,13 @@
-# 港都客運管理資料庫
+# GDBUS 資料庫
 
-資料庫：專案根目錄 gdserver.db。啟動 API 時會建立資料表並建立唯一管理者 admin，初始密碼 admin（以 scrypt 雜湊儲存）。既有前臺公告只在首次建立資料庫時匯入。
+網站主 API 的營運資料庫已改為本機 PostgreSQL `gdserver`，連線角色為 `gdbus_app`。連線參數由專案根目錄 `.env.postgres` 提供；該檔案含密碼，權限應維持僅限服務帳號讀取。API 不會在啟動時自動建立或灌入正式資料，避免重複初始化或覆蓋現有資料。
 
-資料表：staff、login_log、op_log、notice、notice_file。結構見 gdserver.sql。時間以 UTC ISO 字串儲存，畫面以 Asia/Taipei 顯示。
+`gdserver.db`、`gdbus.db` 與 `database/gdserver.sql` 是歷史遷移來源；網站與 AI 服務執行時不讀寫 SQLite。依需求，舊 `gdbus.db` 的 `routes`、`cartarj`、`tarj`、`pavement`（共 45,113 筆）已從來源資料庫及 PostgreSQL 封存表刪除；原始 SQLite 檔案已執行 VACUUM。LINE 對話來源 `_users` 與 `_log` 當時均為 0 筆；執行資料使用下述 PostgreSQL 表。PostgreSQL 備份應涵蓋 `gdserver` 與 `server/uploads` 附件目錄。
 
-使用 Node.js 24（最低 22.13）。
+PostgreSQL 主資料表包括 staff、login_log、op_log、notice、notice_file、depot、stop、timetable、time_slot、route、route_stop、route_time、faq。主鍵使用 identity；布林欄位使用 BOOLEAN。route、stop 與 route_stop 以 2026-11-18 Excel 為主，80 條路線全部配置至站場，其中先前找不到 SQLite 對應站場的 16 條已指定為加昌站。
 
-啟動前臺：npm run dev（5173）。
-啟動後臺：npm run dev:admin（5172）。
-同時啟動前後臺：npm run dev:all。
-兩個指令會自動檢查並啟動共用 API（127.0.0.1:5171）。兩個開發伺服器代理 /api，因此瀏覽器只需使用 5172 和 5173。共用 API 背景執行，關閉其中一個網站不會使另一個網站失去資料連線；API 日誌位於 logs/api.log。
+網站 API 維持 Node.js 服務（預設 5171），前臺使用 5173、後臺使用 5172。API 使用 PostgreSQL 非同步連線池；單次多筆更新以同一個 PoolClient 執行交易。API 重啟後管理者需重新登入。
 
-測試：npm run test:server。建置：npm run build、npm run build:admin。
+`qiguan_line.py`、`qiguan_line_onlyrag.py` 與 `qiguan_ragmain.py` 共用 PostgreSQL `gdserver`：`line_chat_user` 保存 LINE 使用者資料，`line_chat_log` 保存使用者與助理訊息。RAG 管理頁的使用者與對話紀錄也從這兩張表讀取。表結構由 `postgres_chat.py` 冪等建立；資料庫連線資訊來自 `.env.postgres`。
 
-員工帳號建立後固定。系統管理者只保留 admin；員工 staff 與主管 lead 權限相同。新增帳號與密碼重設後須修改密碼。管理登入有效期 8 小時，API 重啟後需重新登入。
-
-公告採純文字正文。發布時間、生效時間及到期時間控制前臺可見性。排程每 15 秒檢查，前臺公告每 5 秒重新讀取。重要公告按排序顯示前 5 筆。只有草稿可刪除，其他公告可下架或封存。
-
-附件儲存在 server/uploads，限制每檔 5 MB、每則最多 10 個。未發布附件只能透過已登入 API 讀取。使用 DELETE journal 模式，交易提交後資料保存於 gdserver.db，寫入時可能短暫產生 journal 檔。資料庫與上傳檔案不納入 Git。備份時使用 SQLite 一致性備份並保存 server/uploads。
-
-客服與 AI 知識庫目前仍是介面預覽；站場、路線、站牌及班表已接上資料庫。
-
-營運資料表：depot、stop、timetable、time_slot、route、route_stop、route_time。範本類型固定 weekday、holiday、special。time_slot.tt_id 對應 timetable.id；路線匯入後保存獨立 route_time，不保留範本關聯。站牌名稱可以重複，去回程站序各自排序，同方向可重複使用同一站牌以支援環狀路線。
-
-站場或站牌被路線使用時不能刪除，可以停用。停用站牌不提供新增選取，既有路線關聯保留。特殊班表必須指定 date。站場、路線儲存後前臺定期讀取更新；站場停用時，所屬路線不對外顯示。
-
-第一次營運資料遷移只匯入現有前臺站場。路線、站牌及時刻表由管理者建立，不自動匯入舊路線或填入模擬班次。
-
-API：/api/admin/depots、/api/admin/stops、/api/admin/timetables、/api/admin/routes。路線詳情包括 stops 與 times；範本詳情包括 slots。匯入與複製分別為 POST /api/admin/routes/:id/import、POST /api/admin/timetables/:id/copy。
+站站時刻表另使用 PostgreSQL 的 `route_trip`（班次）及 `route_trip_stop_time`（每班每站時間）兩表；每條路線只保存實際服務站點與班次，不建立 3,000 站乘以 3 種日別的空白矩陣。`service_day_setting` 保存今天採用的日別，手動設定只對當日有效，隔日自動回到週一至週五平日、週六日假日的判斷。原有時刻表範本與 `route_time` 首站發車時間資料保留。表結構見 `database/station-timetable.postgresql.sql`，API 啟動時也會以冪等方式確保這三張表存在。

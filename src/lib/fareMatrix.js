@@ -1,3 +1,4 @@
+import {base44} from '@/api/base44Client.js';
 /**
  * fareMatrix.js
  * 共用函式：依路線、上下車站查詢段數（一段票 / 兩段票）

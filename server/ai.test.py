@@ -28,3 +28,30 @@ with tempfile.TemporaryDirectory(dir=ROOT/'logs',prefix='ai-test-') as folder:
     assert embedding.embed_query('問題')=='query: 問題'
     assert embedding.embed_documents(['文件'])==['passage: 文件']
     print('LINE 對話保存、非 WAL、網站／LINE 隔離與 E5 編碼測試通過')
+
+    from unittest.mock import patch
+    import json
+    class Response:
+        def __init__(self,events):self.events=events
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def raise_for_status(self):pass
+        def iter_lines(self):return iter(json.dumps(e).encode() for e in self.events)
+    def result(answer):return Response([{'type':'delta','content':'partial'},{'type':'done','data':{'ok':True,'answer':answer,'sources':[{'name':'a.pdf'},{'name':'a.pdf'}]}}])
+    with patch.object(service.requests,'post',return_value=result('共享推論回答')) as post:
+        got=service.answer_support_question('問題',web)
+        assert got.answer=='共享推論回答' and got.sources==['a.pdf']
+        assert post.call_args.args[0]=='http://127.0.0.1:5174/gdbus/api/chat'
+        assert post.call_args.kwargs['json']['session_id']==service.inference_session_id(web)
+        assert service.inference_session_id(web)!=service.inference_session_id(line)
+    for events in [[{'type':'error','error':'GPU failure'}],[{'type':'delta','content':'incomplete'}],[{'type':'done','data':{'ok':True,'answer':'bad','llm_error':'LLM failure'}}]]:
+        with patch.object(service.requests,'post',return_value=Response(events)):
+            try:service.answer_support_question('問題',web)
+            except RuntimeError:pass
+            else:raise AssertionError('failed stream must fail')
+    with patch.object(service.requests,'post',return_value=Response([])) as post:
+        service.clear_session(web)
+        assert post.call_args.args[0].endswith('/chat/reset')
+        assert post.call_args.kwargs['json']['session_id']==service.inference_session_id(web)
+    assert 'rag_core' not in __import__('inspect').getsource(service)
+    print('Shared inference routing, sources, isolation, reset and failure tests passed')

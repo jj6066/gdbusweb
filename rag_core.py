@@ -105,7 +105,7 @@ def build_embeddings() -> HuggingFaceEmbeddings:
         ) from exc
 
     try:
-        return HuggingFaceEmbeddings(
+        backend = HuggingFaceEmbeddings(
             model_name=EMBEDDING_MODEL,
             model_kwargs={"device": os.getenv("RAG_EMBEDDING_DEVICE", "cuda")},
             encode_kwargs={
@@ -113,6 +113,8 @@ def build_embeddings() -> HuggingFaceEmbeddings:
                 "batch_size": 64,
             },
         )
+        print(f"[RAG] embedding {EMBEDDING_MODEL}: {backend._client.device}", flush=True)
+        return backend
     except Exception as exc:
         raise RuntimeError(
             f"{EMBEDDING_MODEL} 無法初始化。\n\n"
@@ -561,6 +563,7 @@ class LazyReranker:
         self._tokenizer = tokenizer
         self._model = model
         self._device = device
+        print(f"[RAG] reranker {RERANKER_MODEL}: {next(model.parameters()).device}", flush=True)
 
     def ensure_loaded(self) -> None:
         if self._model is not None:

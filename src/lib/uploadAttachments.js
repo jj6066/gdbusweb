@@ -1,64 +1,30 @@
-// 附件上傳輔助函式 - Base44 SDK 脫離版
-// 在本地開發模式，使用 Object URL 暫時儲存檔案而非真實雲端上傳
-
-/**
- * 偵測檔案型態
- *
- * @param {File} file - 上傳的檔案物件
- * @returns {'image' | 'video' | 'file'} 檔案型態
- */
-function detectFileType(file) {
-  if (file.type?.startsWith('video/')) return 'video';
-  if (file.type?.startsWith('image/')) return 'image';
-
-  // 副檔名 fallback
-  const ext = (file.name || '').split('.').pop()?.toLowerCase();
-  if (['mp4', 'mov', 'avi', 'webm', 'mkv'].includes(ext)) return 'video';
-  if (
-    ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'heic'].includes(ext)
-  )
-    return 'image';
-
-  return 'file';
-}
-
-/**
- * 上傳檔案陣列
- *
- 在本地開發模式，使用 URL.createObjectURL 建立暫時的本地 URL。
- 真實部署時應改用雲端儲存服務（如 Supabase Storage、AWS S3 等）。
- *
- * @param {File[]} files - 要上傳的檔案陣列
- * @returns {Promise<Array<{file_url, file_name, file_type, mime_type, uploaded_at}>>}}
- */
-export async function uploadAttachmentFiles(files) {
-  if (!files || files.length === 0) return [];
-
-  const results = [];
-  for (const file of files) {
-    // 建立本地 Object URL 用於預覽
-    const localUrl = URL.createObjectURL(file);
-
-    results.push({
-      file_url: localUrl,
-      file_name: file.name,
-      file_type: detectFileType(file),
-      mime_type: file.type || '',
-      uploaded_at: new Date().toISOString(),
-      // 備註：頁面重整後 Object URL 會釋放，實際上傳請使用雲端服務
-      upload_method: 'local_preview_only',
-    });
+// Prepare attachments for the same transaction as case creation. No temporary blob URLs are saved.
+const allowed = new Set(['image/jpeg','image/png','image/gif','image/webp','image/heic','image/heif','video/mp4','video/quicktime','video/webm','application/pdf']);
+const extensions = {jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',heic:'image/heic',heif:'image/heif',mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm',pdf:'application/pdf'};
+export function validateAttachmentSelection(files) {
+  const items=Array.from(files || []);
+  if (items.length>5) throw new Error('每件案件最多 5 個附件');
+  if (items.reduce((n,f)=>n+f.size,0)>25*1024*1024) throw new Error('附件合計上限 25 MB');
+  for(const file of items) {
+    const mime=file.type || extensions[file.name.split('.').pop().toLowerCase()];
+    if(!allowed.has(mime)) throw new Error('附件格式不支援，請使用 JPG、PNG、GIF、WebP、HEIC、MP4、MOV、WebM 或 PDF');
+    if(!file.size || file.size>10*1024*1024) throw new Error('每個附件須為非空檔案，且不超過 10 MB');
   }
-
-  return results;
+  return items;
 }
-
-/**
- * 單一檔案上傳 (保留原本介面相容性)
- * @param {File} file - 單一文件物件
- * @returns {{file_url, file_name, file_type, mime_type, uploaded_at}}
- */
-export async function uploadAttachmentFile(file) {
-  const results = await uploadAttachmentFiles([file]);
-  return results[0] || null;
+export async function uploadAttachmentFiles(files) {
+  if (!files?.length) return [];
+  if (files.length > 5) throw new Error('每件案件最多 5 個附件');
+  if (files.reduce((n,f)=>n+f.size,0)>25*1024*1024) throw new Error('附件合計上限 25 MB');
+  return Promise.all(Array.from(files, async file => {
+    const mime = file.type || extensions[file.name.split('.').pop().toLowerCase()];
+    if (!allowed.has(mime)) throw new Error('附件格式不支援，請使用 JPG、PNG、GIF、WebP、HEIC、MP4、MOV、WebM 或 PDF');
+    if (!file.size || file.size>10*1024*1024) throw new Error('每個附件須為非空檔案，且不超過 10 MB');
+    const data = await new Promise((resolve,reject)=>{
+      const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);
+      reader.onerror=()=>reject(new Error('讀取附件失敗'));reader.readAsDataURL(file);
+    });
+    return {file_name:file.name,mime_type:mime,data};
+  }));
 }
+export async function uploadAttachmentFile(file) { return (await uploadAttachmentFiles([file]))[0]; }

@@ -1,3 +1,4 @@
+import {useCaseStops} from '@/hooks/useCaseStops.js';
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select.jsx';
@@ -5,9 +6,7 @@ import { Input } from '@/components/ui/input.jsx';
 import { Label } from '@/components/ui/label.jsx';
 import { Button } from '@/components/ui/button.jsx';
 import { cn } from '@/lib/utils.js';
-import { useGDBusRoutes } from '@/hooks/useGDBusRoutes.js';
-import { useRouteDirections } from '@/hooks/useRouteDirections.js';
-import { base44 } from '@/api/base44Client.js';
+import { useServiceRoutes } from '@/hooks/useCaseStops.js';
 import { ChevronRight, RotateCcw, Bot, CheckCircle2, AlertCircle, HelpCircle } from 'lucide-react';
 import { getFareSegmentByStops, buildFareSegmentCaseDesc } from '@/lib/fareMatrix.js';
 import StopField from '@/components/forms/StopField.jsx';
@@ -27,7 +26,7 @@ const CARD_TYPE_OPTIONS = [
   '不確定',
 ];
 
-// 優先查三角費率表，若無資料則 fallback 至 BusStop 分段判斷
+// 站牌關聯不能用來猜測票價；沒有費率資料時交由客服查核。
 async function performFareCheck({ route, boardingStop, alightingStop }) {
   // 1. 嘗試三角費率表查詢
   try {
@@ -55,32 +54,7 @@ async function performFareCheck({ route, boardingStop, alightingStop }) {
     }
   } catch { /* fall through */ }
 
-  // 2. Fallback: BusStop entity 分段判斷
-  try {
-    const records = await base44.entities.BusStop.filter({ route_name: route });
-    const sorted = records.sort((a, b) => (a.stop_order ?? 999) - (b.stop_order ?? 999));
-    const hasFareData = sorted.some(s => s.fare_full !== null && s.fare_full !== undefined);
-    if (!hasFareData) {
-      return { result: 'no_data', reason: '目前系統尚未取得此路線完整分段收費資料，無法直接判斷是否為兩段式扣款。' };
-    }
-    const boardIdx = sorted.findIndex(s =>
-      s.stop_name === boardingStop || boardingStop.includes(s.stop_name) || s.stop_name.includes(boardingStop)
-    );
-    const alightIdx = sorted.findIndex(s =>
-      s.stop_name === alightingStop || alightingStop.includes(s.stop_name) || s.stop_name.includes(alightingStop)
-    );
-    if (boardIdx === -1 || alightIdx === -1) {
-      return { result: 'no_data', reason: '無法在站牌資料中找到您提供的站點，無法自動判斷。' };
-    }
-    const stopsInRange = sorted.slice(Math.min(boardIdx, alightIdx), Math.max(boardIdx, alightIdx) + 1);
-    const hasTwoSection = stopsInRange.some(s => s.fare_full && s.fare_full > 15);
-    if (hasTwoSection) {
-      return { result: 'possible_two_section', reason: '依站牌資料，您的搭乘區間票價可能涉及兩段式或分段收費，因此看起來可能像重複扣款。' };
-    }
-    return { result: 'unlikely_two_section', reason: '依目前站牌資料，您的搭乘區間未明顯顯示為兩段式收費原因。' };
-  } catch {
-    return { result: 'no_data', reason: '查詢資料時發生問題，無法自動判斷。' };
-  }
+  return {result:'no_data',reason:'目前系統尚未取得此路線完整收費資料，請由客服人員查核實際扣款。'};
 }
 
 export default function DuplicateChargeWizard({ isElderly, issueType, onProceed, onDismiss }) {
@@ -102,11 +76,9 @@ export default function DuplicateChargeWizard({ isElderly, issueType, onProceed,
   const [fareCheckResult, setFareCheckResult] = useState(null);
   const [fareCheckReason, setFareCheckReason] = useState('');
 
-  const { routes, loading: loadingRoutes, fetchStopsByDirection } = useGDBusRoutes({ gdbuOnly: true });
-  const { directions, loading: loadingDirections } = useRouteDirections(route);
+  const { routes, loading: loadingRoutes } = useServiceRoutes();
 
-  const [routeStops, setRouteStops] = useState([]);
-  const [loadingStops, setLoadingStops] = useState(false);
+  const {stops:routeStops, loading:loadingStops,error:stopError,retry:retryStops} = useCaseStops(route);
 
   const fieldCls = isElderly ? 'h-14 text-lg' : 'h-11';
   const textSm = isElderly ? 'text-base' : 'text-sm';
@@ -114,28 +86,10 @@ export default function DuplicateChargeWizard({ isElderly, issueType, onProceed,
 
   const handleRouteChange = async (routeName) => {
     setRoute(routeName);
-    setDirection('');
-    setDirectionLabel('');
     setBoardingStop('');
     setAlightingStop('');
-    setRouteStops([]);
   };
 
-  const handleDirectionChange = async (directionType) => {
-    const dir = directions.find(d => d.directionType === directionType);
-    setDirection(directionType);
-    setDirectionLabel(dir?.displayLabel || '');
-    setBoardingStop('');
-    setAlightingStop('');
-    if (route && directionType) {
-      setLoadingStops(true);
-      const stops = await fetchStopsByDirection(route, directionType);
-      setRouteStops(stops);
-      setLoadingStops(false);
-    } else {
-      setRouteStops([]);
-    }
-  };
 
   const handleStep2Next = () => {
     if (!boardingStop || !alightingStop) return;
@@ -184,8 +138,6 @@ export default function DuplicateChargeWizard({ isElderly, issueType, onProceed,
   const resetWizard = () => {
     setStep(1);
     setRoute('');
-    setDirection('');
-    setDirectionLabel('');
     setBoardingStop('');
     setAlightingStop('');
     setChargeCount('');
@@ -193,7 +145,6 @@ export default function DuplicateChargeWizard({ isElderly, issueType, onProceed,
     setCardType('');
     setFareCheckResult(null);
     setFareCheckReason('');
-    setRouteStops([]);
   };
 
   return (
@@ -266,50 +217,38 @@ export default function DuplicateChargeWizard({ isElderly, issueType, onProceed,
           {/* Step 2: Direction + Stops */}
           {step === 2 && (
             <motion.div key="step2" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="space-y-4">
-              <button onClick={() => setStep(1)} className={cn('text-primary hover:underline flex items-center gap-1 mb-1', textSm)}>
+              <button type="button" onClick={() => setStep(1)} className={cn('text-primary hover:underline flex items-center gap-1 mb-1', textSm)}>
                 <RotateCcw className="w-3 h-3" /> 返回修改路線
               </button>
 
               <DirectionField
                 label="請問當時的行駛方向？"
-                directions={directions}
-                loading={loadingDirections}
                 value={direction}
-                onChange={(v) => {
-                  if (directions.length > 0) {
-                    handleDirectionChange(v);
-                  } else {
-                    setDirection(v);
-                    setDirectionLabel(v);
-                    setBoardingStop('');
-                    setAlightingStop('');
-                    setRouteStops([]);
-                  }
-                }}
-                onLabelChange={setDirectionLabel}
+                onChange={setDirection}
+                    onLabelChange={setDirectionLabel}
                 isElderly={isElderly}
               />
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <StopField
+                <StopField key={route+"上車站牌"}
                   label="上車站牌"
                   stops={routeStops}
-                  loading={loadingStops}
+                  loading={loadingStops} error={stopError} retry={retryStops}
                   value={boardingStop}
                   onChange={setBoardingStop}
-                  disabled={!direction}
+                  disabled={false}
                   isElderly={isElderly}
-                  placeholder={!direction ? '請先選擇方向' : '請選擇上車站牌...'}
+                  placeholder="請選擇上車站牌..."
                 />
-                <StopField
+                <StopField key={route+"下車站牌"}
                   label="下車站牌"
                   stops={routeStops}
-                  loading={loadingStops}
+                  loading={loadingStops} error={stopError} retry={retryStops}
                   value={alightingStop}
                   onChange={setAlightingStop}
-                  disabled={!direction}
+                  disabled={false}
                   isElderly={isElderly}
-                  placeholder={!direction ? '請先選擇方向' : '請選擇下車站牌...'}
+                  placeholder="請選擇下車站牌..."
                 />
                 </div>
 
@@ -329,7 +268,7 @@ export default function DuplicateChargeWizard({ isElderly, issueType, onProceed,
           {/* Step 3: Charge details */}
           {step === 3 && (
             <motion.div key="step3" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="space-y-4">
-              <button onClick={() => setStep(2)} className={cn('text-primary hover:underline flex items-center gap-1 mb-1', textSm)}>
+              <button type="button" onClick={() => setStep(2)} className={cn('text-primary hover:underline flex items-center gap-1 mb-1', textSm)}>
                 <RotateCcw className="w-3 h-3" /> 返回修改站點
               </button>
 
@@ -410,7 +349,7 @@ export default function DuplicateChargeWizard({ isElderly, issueType, onProceed,
                 <p className={cn('font-medium text-foreground mb-2', textSm)}>📋 您提供的搭乘資訊</p>
                 <div className={cn('text-muted-foreground space-y-0.5', textSm)}>
                   <p>路線：<span className="text-foreground font-medium">{route}</span></p>
-                  <p>方向：<span className="text-foreground font-medium">{directionLabel || direction}</span></p>
+                  <p>方向：<span className="text-foreground font-medium">{directionLabel || direction || '未提供'}</span></p>
                   <p>上車站：<span className="text-foreground font-medium">{boardingStop}</span></p>
                   <p>下車站：<span className="text-foreground font-medium">{alightingStop}</span></p>
                   {chargeCount && <p>扣款次數：<span className="text-foreground font-medium">{chargeCount}</span></p>}

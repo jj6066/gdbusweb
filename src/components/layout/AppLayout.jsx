@@ -1,10 +1,11 @@
 import React from 'react';
-import { Outlet } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
 import Navbar from './Navbar.jsx';
 import AnimatedBackground from './AnimatedBackground.jsx';
 import Footer from './Footer.jsx';
 
 export default function AppLayout() {
+  const isRouteMap = useLocation().pathname.startsWith('/route-map/');
   return (
     <div className="min-h-screen flex flex-col">
       <AnimatedBackground />
@@ -12,7 +13,7 @@ export default function AppLayout() {
       <main className="flex-1">
         <Outlet />
       </main>
-      <Footer />
+      {!isRouteMap && <Footer />}
     </div>
   );
 }

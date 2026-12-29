@@ -449,6 +449,7 @@ export default function TicketFAQ({ isElderly }) {
             >
               <button
                 className="flex items-center gap-3 w-full px-5 py-4 text-left"
+                aria-expanded={isOpen}
                 onClick={() => setOpenIdx(isOpen ? null : i)}
               >
                 <span className="text-2xl shrink-0">{faq.emoji}</span>

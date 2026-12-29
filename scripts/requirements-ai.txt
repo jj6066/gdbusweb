@@ -11,3 +11,8 @@ PyPDF2
 pdfplumber
 PyMuPDF
 pytesseract
+
+# CUDA build for RTX 5090; official PyTorch wheel index
+--extra-index-url https://download.pytorch.org/whl/cu128
+torch==2.9.1+cu128
+psycopg[binary]>=3.2

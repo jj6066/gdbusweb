@@ -15,7 +15,6 @@ import json
 import logging
 import os
 import re
-import sqlite3
 import sys
 import threading
 import uuid
@@ -24,6 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
+from postgres_chat import connect as pg_connect, ensure_chat_schema
 
 
 def restart_with_configured_python() -> None:
@@ -121,6 +121,9 @@ CONFIGURED_KNOWLEDGE_BASE_ID = str(project_config.get("faiss", "")).strip()
 DEFAULT_VECTORSTORE_PATH = HOME_PATH / "knowledges" / "library_stores" / "__none__" / "faiss"
 KNOWLEDGE_BASES_PATH = HOME_PATH / "knowledges" / "knowledge_bases.json"
 
+RAG_API_BASE_URL = os.getenv("SSAS_RAG_API_BASE_URL", "http://127.0.0.1:5174").rstrip("/")
+RAG_TIMEOUT_SECONDS = int(os.getenv("SSAS_RAG_TIMEOUT_SECONDS", "600"))
+
 EMBEDDING_MODEL = "intfloat/multilingual-e5-base"
 EMBEDDING_DEVICE = os.getenv("SSAS_EMBEDDING_DEVICE", "cpu").strip() or "cpu"
 RETRIEVAL_K = max(1, min(int(os.getenv("SSAS_RETRIEVAL_K", "5")), 12))
@@ -168,17 +171,6 @@ DEFAULT_SYSTEM_PROMPT = str(project_config.get("default_system_prompt", "")).str
 NO_INFO_ANSWER = str(
     project_config.get("no_info_answer", "資料中沒有相關資訊")
 ).strip() or "資料中沒有相關資訊"
-_configured_chat_db = Path(str(project_config.get("chat_db", "ssas_chat.db"))).expanduser()
-CHAT_DB_PATH = Path(
-    os.getenv(
-        "SSAS_CHAT_DB_PATH",
-        str(
-            _configured_chat_db
-            if _configured_chat_db.is_absolute()
-            else _configured_home / _configured_chat_db
-        ),
-    )
-).expanduser().resolve()
 LINE_CHANNEL_ACCESS_TOKEN = str(project_config.get("LINE_CHANNEL_ACCESS_TOKEN", "")).strip()
 LINE_CHANNEL_SECRET = str(project_config.get("LINE_CHANNEL_SECRET", "")).strip()
 
@@ -193,125 +185,15 @@ logging.basicConfig(
 )
 logger = logging.getLogger("ssas_line")
 
-CHAT_DB_LOCK = threading.RLock()
-
-
-def create_users_table(conn: sqlite3.Connection, table_name: str = "_users") -> None:
-    if table_name not in {"_users", "_users_v2"}:
-        raise ValueError("unexpected users table name")
-    conn.execute(f"""
-        CREATE TABLE IF NOT EXISTS {table_name} (
-            knowledge_base_id TEXT NOT NULL,
-            user_id TEXT NOT NULL,
-            display_name TEXT,
-            picture_url TEXT,
-            status_message TEXT,
-            language TEXT,
-            source_type TEXT,
-            group_id TEXT,
-            first_seen_at TEXT NOT NULL,
-            last_seen_at TEXT NOT NULL,
-            PRIMARY KEY (knowledge_base_id, user_id)
-        )
-    """)
-
-
-def migrate_users_to_knowledge_key(conn: sqlite3.Connection) -> None:
-    """Migrate the former user_id-only primary key without losing profiles."""
-    table_info = conn.execute("PRAGMA table_info(_users)").fetchall()
-    primary_key = {
-        row[1]: int(row[5])
-        for row in table_info
-        if int(row[5] or 0) > 0
-    }
-    if primary_key == {"knowledge_base_id": 1, "user_id": 2}:
-        return
-
-    try:
-        legacy_knowledge_base_id = resolve_vectorstore_path()[1] or "legacy"
-    except Exception:
-        legacy_knowledge_base_id = "legacy"
-    now = datetime.now().astimezone().isoformat(timespec="seconds")
-    column_names = [row[1] for row in table_info]
-    old_rows = [
-        dict(zip(column_names, row))
-        for row in conn.execute('SELECT * FROM "_users"').fetchall()
-    ]
-
-    conn.execute("DROP TABLE IF EXISTS _users_v2")
-    create_users_table(conn, "_users_v2")
-    for row in old_rows:
-        conn.execute("""
-            INSERT OR REPLACE INTO _users_v2 (
-                knowledge_base_id, user_id, display_name, picture_url,
-                status_message, language, source_type, group_id,
-                first_seen_at, last_seen_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            str(row.get("knowledge_base_id") or legacy_knowledge_base_id),
-            str(row.get("user_id") or ""),
-            row.get("display_name"),
-            row.get("picture_url"),
-            row.get("status_message"),
-            row.get("language"),
-            row.get("source_type"),
-            row.get("group_id"),
-            row.get("first_seen_at") or now,
-            row.get("last_seen_at") or now,
-        ))
-    conn.execute("DROP TABLE _users")
-    conn.execute("ALTER TABLE _users_v2 RENAME TO _users")
-
-
 def ensure_chat_database() -> None:
-    """Create or non-destructively extend the shared LINE audit tables."""
-    CHAT_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with CHAT_DB_LOCK, sqlite3.connect(CHAT_DB_PATH, timeout=10) as conn:
-        conn.execute("PRAGMA journal_mode=DELETE")
-        conn.execute("PRAGMA busy_timeout=10000")
-        create_users_table(conn)
-        migrate_users_to_knowledge_key(conn)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS _log (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                session_key TEXT,
-                user_id TEXT NOT NULL,
-                displayname TEXT,
-                source_type TEXT,
-                group_id TEXT,
-                role TEXT NOT NULL,
-                message_type TEXT NOT NULL,
-                message_id TEXT,
-                text TEXT,
-                knowledge_base_id TEXT,
-                created_at TEXT NOT NULL
-            )
-        """)
-
-        log_columns = {row[1] for row in conn.execute("PRAGMA table_info(_log)")}
-        for name, sql_type in (
-            ("session_key", "TEXT"),
-            ("displayname", "TEXT"),
-            ("source_type", "TEXT"),
-            ("group_id", "TEXT"),
-            ("role", "TEXT"),
-            ("message_type", "TEXT"),
-            ("message_id", "TEXT"),
-            ("text", "TEXT"),
-            ("knowledge_base_id", "TEXT"),
-            ("created_at", "TEXT"),
-        ):
-            if name not in log_columns:
-                conn.execute(f'ALTER TABLE _log ADD COLUMN "{name}" {sql_type}')
-
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_line_log_user_created ON _log(user_id, created_at)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_line_log_session_created ON _log(session_key, created_at)")
+    """Ensure chat profiles and audit entries are stored in PostgreSQL."""
+    ensure_chat_schema()
 
 
 try:
     ensure_chat_database()
 except Exception:
-    logger.exception("Failed to initialize LINE chat database path=%s", CHAT_DB_PATH)
+    logger.exception("Failed to initialize LINE chat tables in PostgreSQL gdserver")
 
 app = Flask(__name__)
 line_configuration = Configuration(access_token=LINE_CHANNEL_ACCESS_TOKEN)
@@ -337,95 +219,22 @@ _session_histories: "OrderedDict[str, Deque[Dict[str, str]]]" = OrderedDict()
 _session_locks: "OrderedDict[str, threading.RLock]" = OrderedDict()
 
 
-def configure_transformers_text_only() -> None:
-    """Avoid importing optional TorchVision operators for text embeddings."""
-    try:
-        import transformers.utils as transformers_utils
-        from transformers.utils import import_utils as transformers_import_utils
-    except ImportError:
-        return
-
-    transformers_import_utils.is_torchvision_available = lambda: False
-    transformers_utils.is_torchvision_available = lambda: False
-
-
 def initialize_knowledge(force: bool = False) -> bool:
-    """Lazily load LINE's selected FAISS index and knowledge-base prompt."""
+    """Read index metadata only; all model and FAISS work belongs to 5174."""
     global _knowledge_initialized, _knowledge_store, _knowledge_error
     global _knowledge_path, _knowledge_base_id, _knowledge_system_prompt
-
     with _knowledge_lock:
-        if _knowledge_initialized and not force:
-            return _knowledge_store is not None
-
+        _knowledge_path, _knowledge_base_id, _knowledge_system_prompt = resolve_knowledge_base_settings()
+        available = (_knowledge_path / "index.faiss").is_file() and (_knowledge_path / "index.pkl").is_file()
         _knowledge_initialized = True
-        _knowledge_store = None
-        vectorstore_path, knowledge_base_id, system_prompt = resolve_knowledge_base_settings()
-        _knowledge_path = vectorstore_path
-        _knowledge_base_id = knowledge_base_id
-        _knowledge_system_prompt = system_prompt
-        if not (vectorstore_path / "index.faiss").is_file() or not (
-            vectorstore_path / "index.pkl"
-        ).is_file():
-            _knowledge_error = f"向量索引尚未建立：{vectorstore_path}"
-            logger.warning(_knowledge_error)
-            return False
-
-        try:
-            configure_transformers_text_only()
-            from langchain_community.vectorstores import FAISS
-            from rag_core import embeddings
-
-            _knowledge_store = FAISS.load_local(
-                str(vectorstore_path),
-                embeddings,
-                allow_dangerous_deserialization=True,
-            )
-        except Exception as exc:
-            _knowledge_error = f"{type(exc).__name__}: {exc}"
-            logger.exception("Failed to initialize SSAS knowledge index")
-            return False
-
-        _knowledge_error = None
-        logger.info(
-            "SSAS knowledge initialized path=%s embedding=%s",
-            vectorstore_path,
-            EMBEDDING_MODEL,
-        )
-        return True
+        _knowledge_store = True if available else None
+        _knowledge_error = None if available else "知識庫索引尚未建立"
+        return available
 
 
-def _source_name(metadata: Dict[str, Any]) -> str:
-    value = metadata.get("source_doc_name") or metadata.get("source") or ""
-    return Path(str(value)).name.strip()
-
-
-def retrieve_knowledge(question: str) -> Tuple[str, List[str]]:
-    """Return relevant passages and their source names."""
-    if not initialize_knowledge():
-        return "", []
-
-    with _knowledge_lock:
-        store = _knowledge_store
-        if store is None:
-            return "", []
-        results = store.similarity_search_with_score(question, k=RETRIEVAL_K)
-
-    parts: List[str] = []
-    sources: List[str] = []
-    for document, score in results:
-        if float(score) > RETRIEVAL_SCORE_THRESHOLD:
-            continue
-        metadata = getattr(document, "metadata", {}) or {}
-        source = _source_name(metadata)
-        content = str(getattr(document, "page_content", "")).strip()
-        if not content:
-            continue
-        parts.append(f'<item id="{len(parts) + 1}">\n{content}\n</item>')
-        if source and source not in sources:
-            sources.append(source)
-
-    return "\n\n".join(parts), sources
+def inference_session_id(session_key: str) -> str:
+    # Separate support conversations from the 5174 management/test UI.
+    return "support:" + hashlib.sha256(session_key.encode("utf-8")).hexdigest()
 
 
 def normalize_session_component(value: str, fallback: str) -> str:
@@ -499,6 +308,11 @@ def remember_exchange(session_key: str, question: str, answer: str) -> None:
 def clear_session(session_key: str) -> None:
     with _sessions_lock:
         _session_histories.pop(session_key, None)
+    response = requests.post(
+        f"{RAG_API_BASE_URL}{API_PREFIX}/chat/reset",
+        json={"session_id": inference_session_id(session_key)}, timeout=(5, 10),
+    )
+    response.raise_for_status()
 
 
 def _retrieval_query(question: str, history: Sequence[Dict[str, str]]) -> str:
@@ -515,56 +329,29 @@ def _retrieval_query(question: str, history: Sequence[Dict[str, str]]) -> str:
     return f"{previous_questions[0]}\n後續問題：{question}"
 
 
-def strip_hidden_thinking(text: str) -> str:
-    cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.S | re.I).strip()
-    if not cleaned:
-        raise RuntimeError("Ollama 只回傳推理內容，沒有最終回答")
-    return cleaned
-
-
-def ask_ollama(messages: Sequence[Dict[str, str]]) -> str:
-    response = requests.post(
-        f"{OLLAMA_BASE_URL}/api/chat",
-        json={
-            "model": OLLAMA_MODEL,
-            "messages": list(messages),
-            "stream": False,
-            "think": False,
-            "keep_alive": os.getenv("SSAS_OLLAMA_KEEP_ALIVE", "30m"),
-            "options": {
-                "temperature": 0,
-                "top_p": 1,
-                "num_ctx": int(os.getenv("SSAS_OLLAMA_NUM_CTX", "16384")),
-                "num_predict": int(os.getenv("SSAS_OLLAMA_NUM_PREDICT", "2048")),
-            },
-        },
-        timeout=(10, int(os.getenv("SSAS_OLLAMA_TIMEOUT_SECONDS", "600"))),
-    )
-    response.raise_for_status()
-    payload = response.json()
-    message = payload.get("message") if isinstance(payload, dict) else None
-    answer = message.get("content", "") if isinstance(message, dict) else ""
-    if not isinstance(answer, str) or not answer.strip():
-        raise RuntimeError("Ollama 沒有回傳回答內容")
-    return strip_hidden_thinking(answer)
-
-
 def answer_support_question(question: str, session_key: str) -> AnswerResult:
-    """Website, LINE, and RAG tests share the same retrieval/generation engine."""
-    import rag_core
-    import rag_answers
-    rag_core.OLLAMA_BASE_URL = OLLAMA_BASE_URL
-    rag_core.OLLAMA_MODEL = OLLAMA_MODEL
-    rag_core.NO_INFO_ANSWER = NO_INFO_ANSWER
-    rag_answers.NO_INFO_ANSWER = NO_INFO_ANSWER
+    """Forward website/LINE inference to the single GPU model owner (5174)."""
     with _get_session_lock(session_key):
-        history = get_session_history(session_key)
-        initialize_knowledge()
-        effective_prompt = "\n\n".join(p for p in (_knowledge_system_prompt, DEFAULT_SYSTEM_PROMPT) if p)
-        result = rag_answers.grounded_answer(question, _knowledge_store, RETRIEVAL_K, system_prompt=effective_prompt, conversation_history=history)
-        answer = result.get("answer") or NO_INFO_ANSWER
-        remember_exchange(session_key, question, answer)
-        return AnswerResult(answer=answer, sources=list(dict.fromkeys(s["name"] for s in result.get("sources", []))))
+        with requests.post(
+            f"{RAG_API_BASE_URL}{API_PREFIX}/chat",
+            json={"question": question, "session_id": inference_session_id(session_key), "top_k": RETRIEVAL_K},
+            stream=True, timeout=(5, RAG_TIMEOUT_SECONDS),
+        ) as response:
+            response.raise_for_status()
+            for raw in response.iter_lines():
+                if not raw:
+                    continue
+                event = json.loads(raw)
+                if event.get("type") == "error":
+                    raise RuntimeError(event.get("error") or "RAG 推論失敗")
+                if event.get("type") == "done":
+                    result = event.get("data", {})
+                    if not result.get("ok") or result.get("llm_error") or result.get("rerank_error"):
+                        raise RuntimeError(result.get("llm_error") or result.get("rerank_error") or "RAG 推論失敗")
+                    answer = result.get("answer") or NO_INFO_ANSWER
+                    sources = list(dict.fromkeys(item["name"] for item in result.get("sources", []) if item.get("name")))
+                    return AnswerResult(answer=answer, sources=sources)
+            raise RuntimeError("RAG 回應中斷，沒有完成結果")
 
 
 def get_web_chat_cors_headers() -> Dict[str, str]:
@@ -643,10 +430,9 @@ def web_chat_api():
         uuid.uuid4().hex,
     )
     session_key = build_web_session_key(session_id)
-    if payload.get("reset") is True:
-        clear_session(session_key)
-
     try:
+        if payload.get("reset") is True:
+            clear_session(session_key)
         result = answer_support_question(question, session_key)
     except Exception:
         logger.exception("Website chat failed session=%s", session_key)
@@ -759,61 +545,42 @@ def record_line_turn(
         knowledge_base_id = _knowledge_base_id or "unassigned"
 
     try:
-        ensure_chat_database()
-        with CHAT_DB_LOCK, sqlite3.connect(CHAT_DB_PATH, timeout=10) as conn:
-            conn.execute("PRAGMA busy_timeout=10000")
+        with pg_connect() as conn:
             if role == "user":
                 conn.execute("""
-                    INSERT INTO _users (
-                        knowledge_base_id, user_id,
-                        display_name, picture_url, status_message,
-                        language, source_type, group_id, first_seen_at, last_seen_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(knowledge_base_id, user_id) DO UPDATE SET
-                        display_name = COALESCE(excluded.display_name, _users.display_name),
-                        picture_url = COALESCE(excluded.picture_url, _users.picture_url),
-                        status_message = COALESCE(excluded.status_message, _users.status_message),
-                        language = COALESCE(excluded.language, _users.language),
-                        source_type = excluded.source_type,
-                        group_id = excluded.group_id,
-                        last_seen_at = excluded.last_seen_at
+                    INSERT INTO line_chat_user (
+                        knowledge_base_id, user_id, display_name, picture_url,
+                        status_message, language, source_type, group_id,
+                        first_seen_at, last_seen_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (knowledge_base_id, user_id) DO UPDATE SET
+                        display_name = COALESCE(EXCLUDED.display_name, line_chat_user.display_name),
+                        picture_url = COALESCE(EXCLUDED.picture_url, line_chat_user.picture_url),
+                        status_message = COALESCE(EXCLUDED.status_message, line_chat_user.status_message),
+                        language = COALESCE(EXCLUDED.language, line_chat_user.language),
+                        source_type = EXCLUDED.source_type,
+                        group_id = EXCLUDED.group_id,
+                        last_seen_at = EXCLUDED.last_seen_at
                 """, (
-                    knowledge_base_id,
-                    line_user_id,
-                    display_name,
+                    knowledge_base_id, line_user_id, display_name,
                     object_field(profile, "picture_url"),
                     object_field(profile, "status_message"),
-                    object_field(profile, "language"),
-                    source_type,
-                    group_id,
-                    now,
-                    now,
+                    object_field(profile, "language"), source_type, group_id, now, now,
                 ))
-
             conn.execute("""
-                INSERT INTO _log (
+                INSERT INTO line_chat_log (
                     session_key, user_id, displayname, source_type, group_id,
                     role, message_type, message_id, text,
                     knowledge_base_id, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """, (
-                session_key,
-                line_user_id,
-                display_name,
-                source_type,
-                group_id,
-                role,
-                message_type,
-                message_id,
-                text,
-                knowledge_base_id,
-                now,
+                session_key, line_user_id, display_name, source_type, group_id,
+                role, message_type, message_id, text, knowledge_base_id, now,
             ))
     except Exception:
         logger.exception(
-            "Failed to save LINE %s turn database=%s user=%s",
+            "Failed to save LINE %s turn in PostgreSQL gdserver user=%s",
             role,
-            CHAT_DB_PATH,
             line_user_id,
         )
 
@@ -933,6 +700,7 @@ def ollama_model_installed() -> Optional[bool]:
 
 @app.route(f"{API_PREFIX}/healthz", methods=["GET"])
 def healthz():
+    initialize_knowledge()
     model_status = ollama_model_installed()
     return jsonify(
         status="ok",
@@ -941,6 +709,8 @@ def healthz():
         ollama_model=OLLAMA_MODEL,
         ollama_model_installed=model_status,
         embedding_model=EMBEDDING_MODEL,
+        inference_url=RAG_API_BASE_URL,
+        local_models=False,
         knowledge_initialized=_knowledge_initialized,
         knowledge_available=_knowledge_store is not None,
         knowledge_base_id=_knowledge_base_id,

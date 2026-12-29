@@ -31,7 +31,6 @@ import os
 import queue
 import re
 import shutil
-import sqlite3
 import threading
 import uuid
 from collections import OrderedDict, deque
@@ -48,6 +47,7 @@ from langchain_community.vectorstores import FAISS
 
 import rag_core
 import rag_answers
+from postgres_chat import ensure_chat_schema, table_count as pg_chat_count, table_rows as pg_chat_rows
 from rag_core import (
     EMBEDDING_PROFILE,
     NO_INFO_ANSWER,
@@ -82,7 +82,7 @@ except ImportError:
 # Configuration
 # -----------------------------------------------------------------------------
 BASE_DIR = Path(__file__).resolve().parent
-HOST = "0.0.0.0"
+HOST = "127.0.0.1"
 
 parser = argparse.ArgumentParser(description="RAG administration UI")
 parser.add_argument(
@@ -160,10 +160,7 @@ SERVICE_LOG_PATH = os.path.join(
     HOME_PATH,
     CONFIG.get("ssas_line_log", "ssas_line.log"),
 )
-SQLITE_PATH = os.path.join(
-    HOME_PATH,
-    CONFIG.get("chat_db", "ssas_chat.db"),
-)
+CHAT_DATABASE = "PostgreSQL gdserver"
 LOGFILE = os.path.join(HOME_PATH, CONFIG.get("logfile", "mirror.log"))
 PENDING_UPLOAD_DIR = os.path.join(
     HOME_PATH,
@@ -988,43 +985,8 @@ def parse_service_log(log_path: str) -> List[Dict[str, Any]]:
     return rows
 
 
-def discover_sqlite_tables(db_path: str) -> List[str]:
-    if not db_path or not os.path.exists(db_path):
-        return []
-    try:
-        with sqlite3.connect(db_path) as conn:
-            rows = conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
-            ).fetchall()
-        return [r[0] for r in rows]
-    except Exception:
-        return []
-
-
-def read_sqlite_table(
-    db_path: str,
-    table: str,
-    limit: int = 500,
-) -> Tuple[List[str], List[Tuple[Any, ...]]]:
-    if table not in discover_sqlite_tables(db_path):
-        return [], []
-    with sqlite3.connect(db_path) as conn:
-        cur = conn.execute(f'SELECT * FROM "{table}" ORDER BY rowid DESC LIMIT ?', (limit,))
-        cols = [d[0] for d in cur.description]
-        rows = cur.fetchall()
-    return cols, rows
-
-
-def count_sqlite_rows(db_path: str, table: str) -> int:
-    if table not in discover_sqlite_tables(db_path):
-        return 0
-    with sqlite3.connect(db_path) as conn:
-        row = conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()
-    return int(row[0] if row else 0)
-
-
 def json_safe_value(value: Any) -> Any:
-    """Convert SQLite values to something Flask can JSON-encode safely."""
+    """Convert PostgreSQL values to something Flask can JSON-encode safely."""
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, (bytes, bytearray, memoryview)):
@@ -1162,7 +1124,7 @@ def index():
         avator_info=AVATOR_INFO,
         dbpath=active_dbpath(),
         log_path=SERVICE_LOG_PATH,
-        sqlite_path=SQLITE_PATH,
+        chat_database=CHAT_DATABASE,
         migration_message=MIGRATION_MESSAGE,
         default_top_k=DEFAULT_RAG_TOP_K,
         chat_session_turns=MAX_CHAT_TURNS,
@@ -1186,7 +1148,7 @@ def api_status():
                 "active_knowledge_base": None,
                 "faiss": "",
                 "service_log": SERVICE_LOG_PATH,
-                "sqlite": SQLITE_PATH,
+                "chat_database": CHAT_DATABASE,
             }
         )
     dbpath = str(active["index_path"])
@@ -1205,7 +1167,7 @@ def api_status():
             "active_knowledge_base": active,
             "faiss": dbpath,
             "service_log": SERVICE_LOG_PATH,
-            "sqlite": SQLITE_PATH,
+            "chat_database": CHAT_DATABASE,
         }
     )
 
@@ -1693,38 +1655,33 @@ def api_reload_line():
 
 @app.get(f"{API_PREFIX}/logs")
 def api_logs():
-    tables = discover_sqlite_tables(SQLITE_PATH)
-    cols, rows = read_sqlite_table(SQLITE_PATH, "_log")
+    ensure_chat_schema()
+    cols, rows = pg_chat_rows("line_chat_log")
     chat_rows = rows_to_dicts(cols, rows)
 
     return jsonify(
         {
             "ok": True,
             "log_path": SERVICE_LOG_PATH,
-            "sqlite_path": SQLITE_PATH,
-            "tables": tables,
-            "selected_table": "_log" if "_log" in tables else "",
-            "chat_count": count_sqlite_rows(SQLITE_PATH, "_log"),
-            "sqlite_rows": chat_rows,
+            "database": CHAT_DATABASE,
+            "chat_count": pg_chat_count("line_chat_log"),
+            "chat_rows": chat_rows,
         }
     )
 
 
 @app.get(f"{API_PREFIX}/users")
 def api_users():
-    tables = discover_sqlite_tables(SQLITE_PATH)
-    cols, rows = read_sqlite_table(SQLITE_PATH, "_users")
+    ensure_chat_schema()
+    cols, rows = pg_chat_rows("line_chat_user")
     users = rows_to_dicts(cols, rows)
 
     return jsonify(
         {
             "ok": True,
             "users": users,
-            "user_count": count_sqlite_rows(SQLITE_PATH, "_users"),
-            "tables": tables,
-            "selected_table": "_users" if "_users" in tables else "",
-            "sqlite_rows": users,
-            "sqlite_path": SQLITE_PATH,
+            "user_count": pg_chat_count("line_chat_user"),
+            "database": CHAT_DATABASE,
         }
     )
 
@@ -1985,7 +1942,7 @@ footer { margin-top:30px; color:var(--muted); font-size:12px; }
     <div class="metrics">
       <div class="metric"><div class="caption">聊天訊息數</div><div class="v" id="chatRecordCount">0</div></div>
     </div>
-    <div id="logsSqlite"></div>
+    <div id="logsPostgres"></div>
   </section>
 
   <section id="tab-users" class="tab">
@@ -2575,9 +2532,9 @@ async function loadLogs() {
   try {
     const d=await getJSON(`${API_BASE}/logs`);
     $('chatRecordCount').textContent=d.chat_count ?? 0;
-    $('logsSqlite').innerHTML=tableFromRows(d.sqlite_rows);
+    $('logsPostgres').innerHTML=tableFromRows(d.chat_rows);
   }
-  catch(e) { $('logsSqlite').innerHTML=notice(e.message,'error'); }
+  catch(e) { $('logsPostgres').innerHTML=notice(e.message,'error'); }
 }
 async function loadUsers() {
   try {
@@ -2635,7 +2592,7 @@ if __name__ == "__main__":
     print(f"[RAGMAIN] registry          = {_registry}")
     print(f"[RAGMAIN] registry exists   = {os.path.isfile(_registry)}")
     print(f"[RAGMAIN] SERVICE_LOG_PATH  = {SERVICE_LOG_PATH}")
-    print(f"[RAGMAIN] SQLITE_PATH       = {SQLITE_PATH}")
+    print(f"[RAGMAIN] CHAT_DATABASE    = {CHAT_DATABASE}")
     print("=" * 72)
 
     _vectorstore = get_vectorstore_snapshot()

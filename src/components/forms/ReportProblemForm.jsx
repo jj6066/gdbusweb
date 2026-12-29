@@ -1,3 +1,5 @@
+import {useCaseStops} from '@/hooks/useCaseStops.js';
+import StopField from '@/components/forms/StopField.jsx';
 import React, { useState } from 'react';
 import { Upload, CheckCircle, Copy, ArrowLeft, Loader2, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -12,17 +14,16 @@ import { useElderlyMode } from '@/lib/ElderlyModeContext.jsx';
 import { cn } from '@/lib/utils.js';
 import { motion } from 'framer-motion';
 import { toast } from 'sonner';
-import { useGDBusRoutes } from '@/hooks/useGDBusRoutes.js';
-import { useRouteDirections } from '@/hooks/useRouteDirections.js';
+import { useServiceRoutes } from '@/hooks/useCaseStops.js';
 import ContactFields from '@/components/forms/ContactFields.jsx';
 import { createCustomerCase } from '@/lib/createCustomerCase.js';
 import DirectionField from '@/components/forms/DirectionField.jsx';
-import { uploadAttachmentFiles } from '@/lib/uploadAttachments.js';
+import { uploadAttachmentFiles, validateAttachmentSelection } from '@/lib/uploadAttachments.js';
 
 const EMPTY_FORM = {
   category: '', route: '', date: '', time: '',
   direction: '', directionLabel: '',
-  vehicleNumber: '', description: '',
+  vehicleNumber: '', boardingStop: '', alightingStop: '', description: '',
   passenger_name: '', phone: '', email: '',
 };
 
@@ -54,32 +55,32 @@ export default function ReportProblemForm({
   successTitle,    // 成功 dialog 標題
 }) {
   const { isElderly } = useElderlyMode();
-  const { routes, loading: loadingRoutes } = useGDBusRoutes({ gdbuOnly: true });
+  const { routes, loading: loadingRoutes } = useServiceRoutes();
 
   const [form, setForm] = useState(EMPTY_FORM);
+  const {stops:routeStops,loading:loadingStops,error:stopError,retry:retryStops}=useCaseStops(form.route);
   const [errors, setErrors] = useState({});
   const [submitted, setSubmitted] = useState(false);
   const [caseNumber, setCaseNumber] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [attachments, setAttachments] = useState([]);
+  const addAttachments = files => {try {setAttachments(validateAttachmentSelection([...attachments,...Array.from(files || [])]));} catch(error) {toast.error(error.message);}};
 
   const updateField = (field, value) => setForm(prev => ({ ...prev, [field]: value }));
   const fieldClass = isElderly ? 'h-14 text-lg' : 'h-11';
-  const { directions, loading: loadingDirections } = useRouteDirections(form.route);
 
   const handleRouteChange = (routeName) => {
-    updateField('route', routeName);
-    updateField('direction', '');
-    updateField('directionLabel', '');
+    setForm(prev=>({...prev,route:routeName,boardingStop:'',alightingStop:''}));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     if (!form.category) {
       toast.error('請選擇問題類別。');
       return;
     }
-    if (!form.description) {
+    if (!form.description.trim()) {
       toast.error('請填寫詳細說明。');
       return;
     }
@@ -104,11 +105,12 @@ export default function ReportProblemForm({
       try {
         uploadedAttachments = await uploadAttachmentFiles(attachments);
       } catch (err) {
-        toast.error('附件上傳失敗，請稍後再試。');
+        toast.error(err.message || '附件讀取失敗，請稍後再試。');
         setSubmitting(false);
         return;
       }
     }
+    try {
     const { case_number } = await createCustomerCase({
       case_type: caseType,
       case_source: 'manual_form',
@@ -118,6 +120,9 @@ export default function ReportProblemForm({
       route: form.route || '',
       category: form.category,
       description: form.description,
+      vehicle_number: form.vehicleNumber,
+      boarding_stop: form.boardingStop || '',
+      alighting_stop: form.alightingStop || '',
       incident_date: form.date || '',
       incident_time: form.time || '',
       bus_direction: form.direction || '',
@@ -126,7 +131,8 @@ export default function ReportProblemForm({
     });
     setCaseNumber(case_number);
     setSubmitted(true);
-    setSubmitting(false);
+    } catch (error) { toast.error(error.message || '案件送出失敗，請稍後再試。'); }
+    finally { setSubmitting(false); }
   };
 
   return (
@@ -182,12 +188,9 @@ export default function ReportProblemForm({
                 </Select>
               </div>
               <DirectionField
-                directions={directions}
-                loading={loadingDirections}
                 value={form.direction}
                 onChange={v => updateField('direction', v)}
                 onLabelChange={v => updateField('directionLabel', v)}
-                disabled={!form.route}
                 isElderly={isElderly}
               />
             </div>
@@ -195,14 +198,19 @@ export default function ReportProblemForm({
             {/* Date & Time */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label className={cn(isElderly && 'text-base')}>日期 *</Label>
-                <Input type="date" value={form.date} onChange={e => updateField('date', e.target.value)} className={cn('rounded-xl', fieldClass)} />
+                <Label className={cn(isElderly && 'text-base')}>{caseType === 'LB' ? '預計搭乘日期 *' : '事件日期 *'}</Label>
+                <Input type="date" value={form.date} onInput={e => updateField('date', e.target.value)} className={cn('rounded-xl', fieldClass)} />
               </div>
               <div className="space-y-2">
-                <Label className={cn(isElderly && 'text-base')}>時間 *</Label>
-                <Input type="time" value={form.time} onChange={e => updateField('time', e.target.value)} className={cn('rounded-xl', fieldClass)} />
+                <Label className={cn(isElderly && 'text-base')}>{caseType === 'LB' ? '預計搭乘時間 *' : '事件時間 *'}</Label>
+                <Input type="time" value={form.time} onInput={e => updateField('time', e.target.value)} className={cn('rounded-xl', fieldClass)} />
               </div>
             </div>
+
+            {caseType === 'LB' && <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <StopField key={form.route+"上車站（選填）"} label="上車站（選填）" stops={routeStops} loading={loadingStops} error={stopError} retry={retryStops} value={form.boardingStop} onChange={v=>updateField('boardingStop',v)} isElderly={isElderly}/>
+              <StopField key={form.route+"下車站（選填）"} label="下車站（選填）" stops={routeStops} loading={loadingStops} error={stopError} retry={retryStops} value={form.alightingStop} onChange={v=>updateField('alightingStop',v)} isElderly={isElderly}/>
+            </div>}
 
             {/* Vehicle */}
             <div className="space-y-2">
@@ -224,19 +232,19 @@ export default function ReportProblemForm({
             {/* Photo / Video upload (optional) */}
             <div className="space-y-2">
               <Label className={cn(isElderly && 'text-base')}>照片 / 影片（選填）</Label>
-              <label className="border-2 border-dashed border-border rounded-xl p-6 text-center cursor-pointer hover:border-primary/40 transition-colors block">
+              <label onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();addAttachments(e.dataTransfer.files);}} className="border-2 border-dashed border-border rounded-xl p-6 text-center cursor-pointer hover:border-primary/40 transition-colors block">
                 <Upload className="w-7 h-7 mx-auto mb-2 text-muted-foreground/40" />
                 <p className={cn('text-muted-foreground', isElderly ? 'text-base' : 'text-sm')}>點擊上傳或拖曳檔案至此</p>
-                <p className="text-xs text-muted-foreground/60 mt-1">支援照片、影片（含 HEIC），最大 10MB</p>
+                <p className="text-xs text-muted-foreground/60 mt-1">支援 JPG、PNG、GIF、WebP、HEIC、MP4、MOV、WebM、PDF；每檔 10 MB，最多 5 檔、合計 25 MB</p>
                 <input
                   type="file"
                   multiple
-                  accept="image/*,video/*"
+                  accept=".jpg,.jpeg,.png,.gif,.webp,.heic,.heif,.mp4,.mov,.webm,.pdf"
                   className="hidden"
                   onChange={(e) => {
                     const files = Array.from(e.target.files || []);
                     if (files.length === 0) return;
-                    setAttachments(prev => [...prev, ...files].slice(0, 5));
+                    addAttachments(files);
                     e.target.value = '';
                   }}
                 />
@@ -248,6 +256,7 @@ export default function ReportProblemForm({
                       <span className={cn('text-foreground truncate max-w-[160px]', isElderly ? 'text-sm' : 'text-xs')}>{file.name}</span>
                       <button
                         type="button"
+                        aria-label={"移除附件 " + file.name}
                         onClick={() => setAttachments(prev => prev.filter((_, i) => i !== idx))}
                         className="text-muted-foreground hover:text-destructive"
                       >

@@ -83,3 +83,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS route_time_order ON route_time(route_id,type,d
 CREATE INDEX IF NOT EXISTS route_depot ON route(depot_id);
 CREATE INDEX IF NOT EXISTS route_stop_stop ON route_stop(stop_id);
 CREATE INDEX IF NOT EXISTS slot_table ON time_slot(tt_id);
+
+CREATE TABLE IF NOT EXISTS faq (
+ id INTEGER PRIMARY KEY,
+ type TEXT NOT NULL CHECK(type IN ('complaint','fare_card','lost_item','bus_service','accessibility')),
+ question TEXT NOT NULL CHECK(length(trim(question))>0),
+ answer TEXT NOT NULL CHECK(length(trim(answer))>0),
+ sort INTEGER NOT NULL DEFAULT 0,
+ active INTEGER NOT NULL DEFAULT 1 CHECK(active IN(0,1)),
+ ref TEXT UNIQUE,
+ created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS faq_public ON faq(active,type,sort,id);

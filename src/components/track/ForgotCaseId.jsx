@@ -1,3 +1,6 @@
+import StopField from '../forms/StopField.jsx';
+import {useCaseStops} from '../../hooks/useCaseStops.js';
+import { caseRequest } from '@/lib/customerCases.js';
 import React, { useState } from 'react';
 import { Search, Loader2, ShieldCheck, ChevronDown, ChevronUp } from 'lucide-react';
 import { Input } from '@/components/ui/input.jsx';
@@ -73,6 +76,7 @@ export default function ForgotCaseId({ isElderly }) {
   const [showOptional, setShowOptional] = useState(false);
   const [optRoute, setOptRoute] = useState('');
   const [optDirection, setOptDirection] = useState('');
+  const {stops,loading:stopsLoading,error:stopsError,retry:retryStops}=useCaseStops('');
   const [optBoardingStop, setOptBoardingStop] = useState('');
   const [optAlightingStop, setOptAlightingStop] = useState('');
   const [optLostItem, setOptLostItem] = useState('');
@@ -98,6 +102,7 @@ export default function ForgotCaseId({ isElderly }) {
       toast.error('請輸入自訂日期區間。'); return;
     }
 
+    if (dateRange === 'custom' && customStart > customEnd) { toast.error('開始日期不可晚於結束日期。'); return; }
     setSearching(true);
     setCandidates(null);
     setSelectedCase(null);
@@ -105,17 +110,8 @@ export default function ForgotCaseId({ isElderly }) {
     setVerifyError('');
 
     try {
-      // 以電話查詢 - 使用本地 localStorage 模擬
-      const storageKey = 'gdbusweb_service_cases';
-      let allCases = JSON.parse(localStorage.getItem(storageKey) || '[]');
-      const byPhone = allCases.filter(c => c.contact_phone === phone.trim());
-
+      const byPhone = await caseRequest('/recover', {contact_name:name.trim(),contact_phone:phone});
       let results = byPhone.filter(c => {
-        // 姓名比對（允許模糊，只要姓相同即可）
-        if (!c.contact_name) return false;
-        const inputName = name.trim();
-        if (!c.contact_name.includes(inputName.charAt(0))) return false;
-
         // 案件類型比對
         if (caseType !== 'unknown') {
           const typeToCode = { CP: 'CP', RF: 'RF', LF: 'LF', LB: 'LB', CP_bus: 'CP' };
@@ -162,13 +158,12 @@ export default function ForgotCaseId({ isElderly }) {
     if (!verifyPhone.trim()) { setVerifyError('請輸入聯絡電話進行驗證。'); return; }
     setVerifying(true);
     setVerifyError('');
-    await new Promise(r => setTimeout(r, 400));
-    if (selectedCase.contact_phone === verifyPhone.trim()) {
-      setRevealedCase(selectedCase);
-    } else {
-      setVerifyError('電話驗證失敗，請確認當初留下的聯絡電話是否正確。');
-    }
-    setVerifying(false);
+    try {
+      const rows = await caseRequest('/track', {case_number:selectedCase.case_number,contact_phone:verifyPhone});
+      if (rows[0]) setRevealedCase(rows[0]);
+      else setVerifyError('電話驗證失敗，請確認登記的聯絡電話。');
+    } catch (error) { setVerifyError(error.message); }
+    finally { setVerifying(false); }
   };
 
   const textSm = isElderly ? 'text-base' : 'text-sm';
@@ -248,9 +243,9 @@ export default function ForgotCaseId({ isElderly }) {
             </div>
             {dateRange === 'custom' && (
               <div className="flex gap-3 mt-2">
-                <Input type="date" value={customStart} onChange={e => setCustomStart(e.target.value)} className={cn('rounded-xl', inputH)} />
+                <Input type="date" value={customStart} onInput={e => setCustomStart(e.target.value)} className={cn('rounded-xl', inputH)} />
                 <span className="self-center text-muted-foreground">至</span>
-                <Input type="date" value={customEnd} onChange={e => setCustomEnd(e.target.value)} className={cn('rounded-xl', inputH)} />
+                <Input type="date" value={customEnd} onInput={e => setCustomEnd(e.target.value)} className={cn('rounded-xl', inputH)} />
               </div>
             )}
           </div>
@@ -270,14 +265,13 @@ export default function ForgotCaseId({ isElderly }) {
                   initial={{ height: 0, opacity: 0 }}
                   animate={{ height: 'auto', opacity: 1 }}
                   exit={{ height: 0, opacity: 0 }}
-                  className="overflow-hidden"
+                  className={showOptional ? "overflow-visible" : "overflow-hidden"}
                 >
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
+<StopField label="上車站（選填）" stops={stops} loading={stopsLoading} error={stopsError} retry={retryStops} value={optBoardingStop} onChange={setOptBoardingStop}/><StopField label="下車站（選填）" stops={stops} loading={stopsLoading} error={stopsError} retry={retryStops} value={optAlightingStop} onChange={setOptAlightingStop}/>
                     {[
                       { label: '路線名稱', val: optRoute, set: setOptRoute, ph: '例：紅57' },
                       { label: '行駛方向', val: optDirection, set: setOptDirection, ph: '例：往鼓山輪渡站' },
-                      { label: '上車站', val: optBoardingStop, set: setOptBoardingStop, ph: '上車站名稱' },
-                      { label: '下車站', val: optAlightingStop, set: setOptAlightingStop, ph: '下車站名稱' },
                       { label: '遺失物品名稱', val: optLostItem, set: setOptLostItem, ph: '例：雨傘、背包' },
                       { label: '票卡類型', val: optCardType, set: setOptCardType, ph: '例：悠遊卡、一卡通' },
                       { label: '問題關鍵字', val: optKeyword, set: setOptKeyword, ph: '問題描述中的關鍵字' },
@@ -337,7 +331,7 @@ export default function ForgotCaseId({ isElderly }) {
                             <p>案件編號：{maskCaseNumber(c.case_number)}</p>
                             <p>建立日期：{new Date(c.created_date).toLocaleDateString('zh-TW')}</p>
                             {c.route && <p>路線：{c.route}</p>}
-                            <p>聯絡電話：{maskPhone(c.contact_phone)}</p>
+                            <p>聯絡電話：{c.contact_phone}</p>
                           </div>
                         </div>
                         <Button
@@ -435,7 +429,7 @@ export default function ForgotCaseId({ isElderly }) {
                 {revealedCase.reply_message && (
                   <div className="p-3 bg-blue-50 border border-blue-100 rounded-xl">
                     <p className={cn('text-blue-700 font-medium mb-1', textXs)}>客服回覆</p>
-                    <p className={cn('text-blue-800', textSm)}>{maskSensitiveInText(revealedCase.reply_message)}</p>
+                    <p className={cn('text-blue-800', textSm)}>{revealedCase.reply_message}</p>
                   </div>
                 )}
                 <p className={cn('text-muted-foreground', textXs)}>

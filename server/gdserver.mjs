@@ -1,62 +1,329 @@
-import {operations,seedOperations} from './operations.mjs';
+import {caseHandler, ensureCaseSchema} from './cases.mjs';
+import {faqHandler} from './faq.mjs';
+import {operations} from './operations.mjs';
+import {ensureStationTimetableSchema, stationTimetableHandler} from './station-timetable.mjs';
+import {db} from './pg.mjs';
 import {createServer} from 'node:http';
-import {DatabaseSync} from 'node:sqlite';
-import {randomBytes,scryptSync,timingSafeEqual} from 'node:crypto';
-import {readFileSync,mkdirSync,writeFileSync,existsSync} from 'node:fs';
+import {randomBytes, scryptSync, timingSafeEqual} from 'node:crypto';
+import {readFileSync, mkdirSync, writeFileSync, existsSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-export const db=new DatabaseSync(process.env.GD_DB||path.join(root,'gdserver.db'));
-db.exec(readFileSync(path.join(root,'database/gdserver.sql'),'utf8'));
-const now=()=>new Date().toISOString();
-const hash=p=>{const salt=randomBytes(16).toString('hex');return salt+':'+scryptSync(p,salt,64).toString('hex')};
-const verify=(p,h)=>{const [s,k]=h.split(':');return timingSafeEqual(scryptSync(p,s,64),Buffer.from(k,'hex'))};
-const tx=fn=>{db.exec('BEGIN IMMEDIATE');try{const r=fn();db.exec('COMMIT');return r}catch(e){db.exec('ROLLBACK');throw e}};
-const safeStaff='account,name,dept,email,phone,role,active,pwd_reset,created_at,updated_at';
-if(!db.prepare('SELECT account FROM staff WHERE account=?').get('admin'))db.prepare('INSERT INTO staff(account,name,pwd_hash,role,created_at,updated_at) VALUES(?,?,?,?,?,?)').run('admin','系統管理者',hash('admin'),'admin',now(),now());
-if(!db.prepare('PRAGMA user_version').get().user_version){
- const {allAnnouncements}=await import('../src/lib/announcementsData.js');
- tx(()=>{for(const a of allAnnouncements){const at=new Date((a.sort_date||'2026-01-01')+'T00:00:00+08:00').toISOString();const r=db.prepare('INSERT INTO notice(title,type,summary,content,image,status,pub_at,created_by,updated_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(a.title,a.category==='活動資訊'?'活動公告':a.category,a.summary||'',a.content||'',a.image_urls?.[0]||'','published',at,'admin','admin',at,at);for(const [i,url] of (a.image_urls||[]).entries())db.prepare('INSERT INTO notice_file(notice_id,name,path,sort) VALUES(?,?,?,?)').run(Number(r.lastInsertRowid),'公告圖片 '+(i+1),url,i);for(const [i,l] of (a.external_links||[]).entries())db.prepare('INSERT INTO notice_file(notice_id,name,path,sort) VALUES(?,?,?,?)').run(Number(r.lastInsertRowid),l.label,l.url,100+i)}db.exec('PRAGMA user_version=1')});
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const now = () => new Date().toISOString();
+const hash = password => {
+  const salt = randomBytes(16).toString('hex');
+  return salt + ':' + scryptSync(password, salt, 64).toString('hex');
+};
+const verify = (password, encoded) => {
+  const [salt, key] = encoded.split(':');
+  return timingSafeEqual(scryptSync(password, salt, 64), Buffer.from(key, 'hex'));
+};
+const tx = callback => db.transaction(callback);
+const safeStaff = 'account,name,dept,email,phone,role,active,pwd_reset,created_at,updated_at';
+const sessions = new Map();
+const uploadDir = process.env.GD_UPLOAD_DIR || path.join(root, 'server/uploads');
+mkdirSync(uploadDir, {recursive: true});
+const error = (message, status = 400) => Object.assign(new Error(message), {status});
+const text = (value, max = 1000) => String(value ?? '').trim().slice(0, max);
+const date = value => {
+  if (!value) return null;
+  const parsed = new Date(value);
+  if (!Number.isFinite(parsed.getTime())) throw error('日期格式不正確');
+  return parsed.toISOString();
+};
+const activeWhere = "status IN ('published','scheduled') AND pub_at<=? AND (start_at IS NULL OR start_at<=?) AND (end_at IS NULL OR end_at>?)";
+const apiValue = value => {
+  if (typeof value === 'boolean') return value ? 1 : 0;
+  if (Array.isArray(value)) return value.map(apiValue);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, apiValue(item)]));
+  return value;
+};
+
+async function log(user, module, action, target, detail, ip, ok = true) {
+  return db.prepare('INSERT INTO op_log(account,name,role,module,action,target,detail,ok,ip,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+    .run(user.account, user.name, user.role, module, action, String(target), detail, Boolean(ok), ip, now());
 }
-await seedOperations(db);
-const sessions=new Map();
-const uploadDir=process.env.GD_UPLOAD_DIR||path.join(root,'server/uploads');mkdirSync(uploadDir,{recursive:true});
-const error=(message,status=400)=>Object.assign(new Error(message),{status});
-const log=(u,module,action,target,detail,ip,ok=1)=>db.prepare('INSERT INTO op_log(account,name,role,module,action,target,detail,ok,ip,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run(u.account,u.name,u.role,module,action,String(target),detail,ok,ip,now());
-const loginLog=(account,action,ok,reason,ip)=>db.prepare('INSERT INTO login_log(account,action,ok,reason,ip,created_at) VALUES(?,?,?,?,?,?)').run(account,action,ok,reason,ip,now());
-const readBody=async req=>{let chunks=[],n=0;for await(const chunk of req){n+=chunk.length;if(n>40*1024*1024)throw error('上傳總大小超過限制');chunks.push(chunk)}try{return JSON.parse(Buffer.concat(chunks).toString()||'{}')}catch{throw error('無效的請求內容')}};
-const text=(v,max=1000)=>String(v??'').trim().slice(0,max);
-const date=v=>{if(!v)return null;const d=new Date(v);if(!Number.isFinite(d.getTime()))throw error('日期格式不正確');return d.toISOString()};
-const activeWhere="status IN ('published','scheduled') AND pub_at<=? AND (start_at IS NULL OR start_at<=?) AND (end_at IS NULL OR end_at>?)";
-function promote(){const t=now();tx(()=>{for(const n of db.prepare("SELECT id,updated_by FROM notice WHERE status='scheduled' AND pub_at<=?").all(t)){db.prepare("UPDATE notice SET status='published',updated_at=? WHERE id=?").run(t,n.id);log({account:'system',name:'系統排程',role:'system'},'notice','publish',n.id,'排程發布','')}})}
-const files=id=>db.prepare('SELECT * FROM notice_file WHERE notice_id=? ORDER BY sort,id').all(id);
-function publicNotice(n){const ff=files(n.id);return {id:n.id,slug:String(n.id),title:n.title,category:n.type,summary:n.summary,content:n.content,publish_date:new Date(n.pub_at).toLocaleDateString('zh-TW',{timeZone:'Asia/Taipei'}),sort_date:n.pub_at,image_urls:[...new Set([n.image,...ff.filter(f=>/\.(png|jpe?g|webp|gif)$/i.test(f.path)).map(f=>f.path)].filter(Boolean))],external_links:ff.filter(f=>! /\.(png|jpe?g|webp|gif)$/i.test(f.path)).map(f=>({url:f.path,label:f.name})),banner:n.banner,sort:n.sort,image:n.image,is_published:true,status:'active'}};
-function saveUpload(f,image=false){if(!f||!f.data)return '';const name=text(f.name,200),ext=path.extname(name).toLowerCase();const allowed=image?['.png','.jpg','.jpeg','.webp','.gif']:['.png','.jpg','.jpeg','.webp','.gif','.pdf','.docx','.doc'];if(!allowed.includes(ext))throw error('不支援此附件格式');const buf=Buffer.from(f.data,'base64');if(!buf.length||buf.length>5*1024*1024)throw error('每個附件須小於 5 MB');const head=buf.subarray(0,12);const valid=ext==='.png'?head.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):['.jpg','.jpeg'].includes(ext)?head[0]===255&&head[1]===216:ext==='.gif'?head.toString().startsWith('GIF8'):ext==='.webp'?head.toString('ascii',0,4)==='RIFF'&&head.toString('ascii',8,12)==='WEBP':ext==='.pdf'?head.toString().startsWith('%PDF-'):ext==='.docx'?head[0]===80&&head[1]===75:head.subarray(0,4).equals(Buffer.from([208,207,17,224]));if(!valid)throw error('檔案內容與格式不符');const filename=randomBytes(16).toString('hex')+ext;writeFileSync(path.join(uploadDir,filename),buf);return '/api/files/'+filename}
-const operationHandler=operations({db,tx,log});
-const server=createServer(async(req,res)=>{
- const send=(data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data))};
- const url=new URL(req.url,'http://localhost'),p=url.pathname,ip=req.socket.remoteAddress||'';let u=null;
- try{
- if(p==='/api/health')return send({ok:true});
- const token=(req.headers.authorization||'').replace(/^Bearer /,'');const session=sessions.get(token);if(session&&session.until>Date.now()){u=db.prepare('SELECT '+safeStaff+' FROM staff WHERE account=? AND active=1').get(session.account)}
- if(p==='/api/login'&&req.method==='POST'){const b=await readBody(req),account=text(b.account,50);const row=db.prepare('SELECT * FROM staff WHERE account=?').get(account);if(!row||!row.active||!verify(String(b.password||''),row.pwd_hash)){loginLog(account,'login',0,!row?'帳號不存在':!row.active?'帳號停用':'密碼錯誤',ip);throw error('帳號或密碼錯誤，或帳號已停用',401)}const t=randomBytes(32).toString('hex');sessions.set(t,{account,until:Date.now()+8*60*60*1000});loginLog(account,'login',1,'',ip);return send({token:t,user:db.prepare('SELECT '+safeStaff+' FROM staff WHERE account=?').get(account)})}
- if(p==='/api/notices'){promote();const t=now();const rows=db.prepare('SELECT * FROM notice WHERE '+activeWhere+' ORDER BY pub_at DESC,id DESC').all(t,t,t);return send(rows.map(publicNotice))}
- if(p.startsWith('/api/notices/')){promote();const t=now();const row=db.prepare('SELECT * FROM notice WHERE id=? AND '+activeWhere).get(p.split('/').pop(),t,t,t);if(!row)throw error('公告不存在或已下架',404);return send(publicNotice(row))}
- if(p.startsWith('/api/files/')){const filename=p.slice(11);if(!/^[a-f0-9]{32}\.(png|jpg|jpeg|gif|webp|pdf|docx|doc)$/.test(filename))throw error('檔案不存在',404);const filePath='/api/files/'+filename;promote();const t=now();const pub=db.prepare('SELECT id FROM notice WHERE '+activeWhere+' AND (image=? OR id IN(SELECT notice_id FROM notice_file WHERE path=?))').get(t,t,t,filePath,filePath);if(!u&&!pub)throw error('檔案不存在',404);if(!existsSync(path.join(uploadDir,filename)))throw error('檔案不存在',404);const ext=path.extname(filename);const mime={'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.gif':'image/gif','.pdf':'application/pdf','.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','.doc':'application/msword'};res.writeHead(200,{'Content-Type':mime[ext],'X-Content-Type-Options':'nosniff','Cache-Control':'no-store'});res.end(readFileSync(path.join(uploadDir,filename)));return}
- if(await operationHandler({p,req,url,user:u,ip,readBody,send}))return;
- if(!u)throw error('請先登入後臺',401);
- if(p==='/api/me'){return send(u)}
- if(p==='/api/logout'&&req.method==='POST'){sessions.delete(token);loginLog(u.account,'logout',1,'',ip);return send({ok:true})}
- if(p==='/api/password'&&req.method==='POST'){const b=await readBody(req),row=db.prepare('SELECT pwd_hash FROM staff WHERE account=?').get(u.account);if(!verify(String(b.old||''),row.pwd_hash))throw error('原密碼不正確');if(!b.password||b.password.length<4)throw error('密碼至少 4 個字元');const h=hash(b.password);tx(()=>{db.prepare('UPDATE staff SET pwd_hash=?,pwd_reset=0,updated_at=? WHERE account=?').run(h,now(),u.account);log(u,'staff','password',u.account,'修改自己的密碼',ip)});for(const [k,s] of sessions)if(s.account===u.account&&k!==token)sessions.delete(k);return send({ok:true})}
- if(u.pwd_reset)throw error('請先修改密碼',403);
- if(p==='/api/staff'&&req.method==='GET'){if(u.role!=='admin')throw error('只有系統管理者可管理員工',403);return send(db.prepare('SELECT '+safeStaff+' FROM staff ORDER BY account').all())}
- if(p.startsWith('/api/staff')&&['POST','PUT'].includes(req.method)){if(u.role!=='admin')throw error('只有系統管理者可管理員工',403);const b=await readBody(req),account=text(req.method==='PUT'?decodeURIComponent(p.slice(11)):b.account,50),old=db.prepare('SELECT * FROM staff WHERE account=?').get(account);if(!/^[a-zA-Z0-9_.-]{1,50}$/.test(account))throw error('帳號限英文、數字、底線、點與連字號');if(req.method==='POST'&&old)throw error('帳號已存在');if(req.method==='PUT'&&!old)throw error('員工不存在',404);const name=text(b.name,80);if(!name)throw error('請填寫姓名');const role=account==='admin'?'admin':b.role;if(!['admin','staff','lead'].includes(role)||account!=='admin'&&role==='admin')throw error('角色設定不正確');const active=account==='admin'?1:Number(b.active!==false&&b.active!==0);if(b.password&&b.password.length<4)throw error('密碼至少 4 個字元');if(!old&&!b.password)throw error('請設定初始密碼');const pwd=b.password?hash(b.password):old.pwd_hash;tx(()=>{if(old)db.prepare('UPDATE staff SET name=?,dept=?,email=?,phone=?,role=?,active=?,pwd_hash=?,pwd_reset=?,updated_at=? WHERE account=?').run(name,text(b.dept,80),text(b.email,200),text(b.phone,40),role,active,pwd,b.password?1:old.pwd_reset,now(),account);else db.prepare('INSERT INTO staff(account,name,dept,email,phone,role,active,pwd_hash,pwd_reset,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(account,name,text(b.dept,80),text(b.email,200),text(b.phone,40),role,active,pwd,1,now(),now());const changes=old?['name','dept','email','phone','role','active'].filter(k=>String(old[k])!==String(({name,dept:text(b.dept,80),email:text(b.email,200),phone:text(b.phone,40),role,active})[k])).map(k=>k+': '+old[k]+' → '+({name,dept:text(b.dept,80),email:text(b.email,200),phone:text(b.phone,40),role,active})[k]).join('；'):'新增員工 '+name;log(u,'staff',old?'update':'create',account,changes+(b.password?'；已設定或重設密碼':''),ip)});if(old&&(b.password||!active||old.role!==role))for(const [k,s] of sessions)if(s.account===account)sessions.delete(k);return send({ok:true})}
- if(p==='/api/logs'||p==='/api/login-logs'){if(p==='/api/login-logs'&&u.role!=='admin')throw error('只有系統管理者可查看登入紀錄',403);const table=p==='/api/logs'?'op_log':'login_log';let where=[],args=[];for(const k of ['account','action',...(table==='op_log'?['module','role']:[])])if(url.searchParams.get(k)){where.push(k+'=?');args.push(url.searchParams.get(k))}if(url.searchParams.get('start')){where.push('created_at>=?');args.push(date(url.searchParams.get('start')))}if(url.searchParams.get('end')){where.push('created_at<=?');args.push(date(url.searchParams.get('end')))}if(url.searchParams.has('ok')&&url.searchParams.get('ok')!==''){where.push('ok=?');args.push(Number(url.searchParams.get('ok')))}if(url.searchParams.get('q')){const columns=table==='op_log'?['id','account','name','role','module','action','target','detail','ok','ip','created_at']:['id','account','action','ok','reason','ip','created_at'];where.push('instr(lower('+columns.map(c=>"coalesce(CAST("+c+" AS TEXT),'')").join("||' '||")+'),lower(?))>0');args.push(url.searchParams.get('q').trim())}const rows=db.prepare('SELECT * FROM '+table+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY id DESC LIMIT 2000').all(...args);if(url.searchParams.get('export'))log(u,table,'export','', '匯出 '+rows.length+' 筆日誌',ip);return send(rows)}
- if(p==='/api/admin/notices'&&req.method==='GET'){promote();return send(db.prepare('SELECT * FROM notice ORDER BY updated_at DESC,id DESC').all().map(n=>({...n,files:files(n.id)})))}
- if((p==='/api/admin/notices'||/^\/api\/admin\/notices\/\d+$/.test(p))&&['POST','PUT'].includes(req.method)){const b=await readBody(req),id=Number(p.split('/').pop()),old=req.method==='PUT'?db.prepare('SELECT * FROM notice WHERE id=?').get(id):null;if(req.method==='PUT'&&!old)throw error('公告不存在',404);if(old?.status==='archived')throw error('封存公告僅供查詢');const title=text(b.title,200),content=text(b.content,100000),type=text(b.type,30),status=b.status||'draft';if(!title||!content)throw error('標題與正文必填');if(!['路線資訊','營運公告','活動公告','服務公告','其他','改道資訊'].includes(type))throw error('請選擇公告分類');if(!['draft','scheduled','published','offline','archived'].includes(status))throw error('公告狀態不正確');let pub_at=date(b.pub_at),start_at=date(b.start_at),end_at=date(b.end_at);if(status==='published'&&!pub_at)pub_at=now();if(status==='scheduled'&&(!pub_at||pub_at<=now()))throw error('排程時間必須晚於現在');if(status==='published'&&pub_at>now())throw error('未來時間請選擇排程發布');if(end_at&&end_at<=(start_at||pub_at||now()))throw error('到期時間必須晚於生效時間');const banner=Number(Boolean(b.banner)),sort=Number(b.sort||0);if(!Number.isInteger(sort)||sort<0)throw error('排序請填非負整數');if(banner&&!b.imageUpload&&!old?.image)throw error('首頁輪播須上傳圖片');if((b.uploads||[]).length+(b.keep_files||[]).length>10)throw error('附件最多 10 個');let savedId;tx(()=>{const image=b.imageUpload?saveUpload(b.imageUpload,true):(b.remove_image?'':old?.image||'');if(banner&&!image)throw error('首頁輪播須有圖片');const vals=[title,type,text(b.summary,2000),content,image,banner,sort,status,pub_at,start_at,end_at,text(b.note,2000),u.account,now()];if(old){db.prepare('UPDATE notice SET title=?,type=?,summary=?,content=?,image=?,banner=?,sort=?,status=?,pub_at=?,start_at=?,end_at=?,note=?,updated_by=?,updated_at=? WHERE id=?').run(...vals,id);savedId=id}else{savedId=Number(db.prepare('INSERT INTO notice(title,type,summary,content,image,banner,sort,status,pub_at,start_at,end_at,note,updated_by,updated_at,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(...vals,u.account,now()).lastInsertRowid)}if(old){const keep=new Set((b.keep_files||[]).map(Number));for(const f of files(id))if(!keep.has(f.id))db.prepare('DELETE FROM notice_file WHERE id=? AND notice_id=?').run(f.id,id)}for(const [i,f] of (b.uploads||[]).entries())db.prepare('INSERT INTO notice_file(notice_id,name,path,sort) VALUES(?,?,?,?)').run(savedId,text(f.name,200),saveUpload(f),i+1000);log(u,'notice',old?(old.status!==status?status:'update'):'create',savedId,old?['title','type','status','banner','sort','pub_at','start_at','end_at'].filter(k=>String(old[k]??'')!==String(({title,type,status,banner,sort,pub_at,start_at,end_at})[k]??'')).map(k=>k+': '+(old[k]??'')+' → '+(({title,type,status,banner,sort,pub_at,start_at,end_at})[k]??'')).join('；')||'更新公告內容或附件':'新增公告：'+title,ip);if(!old&&status!=='draft')log(u,'notice',status,savedId,title,ip)});return send({id:savedId,ok:true})}
- if(/^\/api\/admin\/notices\/\d+$/.test(p)&&req.method==='DELETE'){const id=Number(p.split('/').pop()),n=db.prepare('SELECT * FROM notice WHERE id=?').get(id);if(!n)throw error('公告不存在',404);if(n.status!=='draft')throw error('僅草稿可刪除，已發布公告請下架或封存');tx(()=>{db.prepare('DELETE FROM notice WHERE id=?').run(id);log(u,'notice','delete',id,n.title,ip)});return send({ok:true})}
- throw error('找不到此功能',404);
- }catch(e){if(e.status===undefined)console.error(e);if(u&&req.method!=='GET'){try{log(u,p.includes('/admin/depots')?'depot':p.includes('/admin/stops')?'stop':p.includes('/admin/timetables')?'timetable':p.includes('/admin/routes')?'route':(p.includes('staff')||p==='/api/password')?'staff':'notice','failed','',e.status?e.message:'系統錯誤',ip,0)}catch{}}send({error:e.status?e.message:'系統錯誤，請稍後再試'},e.status||500)}
+async function loginLog(account, action, ok, reason, ip) {
+  return db.prepare('INSERT INTO login_log(account,action,ok,reason,ip,created_at) VALUES(?,?,?,?,?,?)')
+    .run(account, action, Boolean(ok), reason, ip, now());
+}
+async function readBody(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 40 * 1024 * 1024) throw error('上傳總大小超過限制');
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString() || '{}'); }
+  catch { throw error('無效的請求內容'); }
+}
+async function files(id) {
+  return db.prepare('SELECT * FROM notice_file WHERE notice_id=? ORDER BY sort,id').all(id);
+}
+async function publicNotice(notice) {
+  const attachments = await files(notice.id);
+  return {
+    id: notice.id, slug: String(notice.id), title: notice.title, category: notice.type,
+    summary: notice.summary, content: notice.content,
+    publish_date: new Date(notice.pub_at).toLocaleDateString('zh-TW', {timeZone: 'Asia/Taipei'}),
+    sort_date: notice.pub_at,
+    image_urls: [...new Set([notice.image, ...attachments.filter(file => /\.(png|jpe?g|webp|gif)$/i.test(file.path)).map(file => file.path)].filter(Boolean))],
+    external_links: attachments.filter(file => !/\.(png|jpe?g|webp|gif)$/i.test(file.path)).map(file => ({url: file.path, label: file.name})),
+    banner: notice.banner, sort: notice.sort, image: notice.image, is_published: true, status: 'active',
+  };
+}
+function saveUpload(file, image = false) {
+  if (!file || !file.data) return '';
+  const name = text(file.name, 200), ext = path.extname(name).toLowerCase();
+  const allowed = image ? ['.png','.jpg','.jpeg','.webp','.gif'] : ['.png','.jpg','.jpeg','.webp','.gif','.pdf','.docx','.doc'];
+  if (!allowed.includes(ext)) throw error('不支援此附件格式');
+  const buffer = Buffer.from(file.data, 'base64');
+  if (!buffer.length || buffer.length > 5 * 1024 * 1024) throw error('每個附件須小於 5 MB');
+  const head = buffer.subarray(0, 12);
+  const valid = ext === '.png' ? head.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))
+    : ['.jpg','.jpeg'].includes(ext) ? head[0] === 255 && head[1] === 216
+      : ext === '.gif' ? head.toString().startsWith('GIF8')
+        : ext === '.webp' ? head.toString('ascii',0,4) === 'RIFF' && head.toString('ascii',8,12) === 'WEBP'
+          : ext === '.pdf' ? head.toString().startsWith('%PDF-')
+            : ext === '.docx' ? head[0] === 80 && head[1] === 75
+              : head.subarray(0,4).equals(Buffer.from([208,207,17,224]));
+  if (!valid) throw error('檔案內容與格式不符');
+  const filename = randomBytes(16).toString('hex') + ext;
+  writeFileSync(path.join(uploadDir, filename), buffer);
+  return '/api/files/' + filename;
+}
+async function promote() {
+  const timestamp = now();
+  await tx(async () => {
+    const due = await db.prepare("SELECT id,updated_by FROM notice WHERE status='scheduled' AND pub_at<=?").all(timestamp);
+    for (const notice of due) {
+      await db.prepare("UPDATE notice SET status='published',updated_at=? WHERE id=?").run(timestamp, notice.id);
+      await log({account: 'system', name: '系統排程', role: 'system'}, 'notice', 'publish', notice.id, '排程發布', '');
+    }
+  });
+}
+
+const customerCaseHandler = caseHandler({db, tx, log});
+const operationHandler = operations({db, tx, log});
+const stationTimetable = stationTimetableHandler({db, tx, log});
+const standardAnswerHandler = faqHandler({db, tx, log});
+const server = createServer(async (req, res) => {
+  const send = (data, status = 200) => {
+    res.writeHead(status, {'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'});
+    res.end(JSON.stringify(apiValue(data)));
+  };
+  const url = new URL(req.url, 'http://localhost');
+  const p = url.pathname;
+  const ip = req.socket.remoteAddress || '';
+  let user = null;
+  const token = (req.headers.authorization || '').replace(/^Bearer /, '');
+  try {
+    if (p === '/api/health') {
+      await db.health();
+      return send({ok: true, database: 'postgresql'});
+    }
+    const session = sessions.get(token);
+    if (session && session.until > Date.now()) user = await db.prepare('SELECT ' + safeStaff + ' FROM staff WHERE account=? AND active=TRUE').get(session.account);
+    if (p === '/api/login' && req.method === 'POST') {
+      const body = await readBody(req), account = text(body.account, 50);
+      const row = await db.prepare('SELECT * FROM staff WHERE account=?').get(account);
+      if (!row || !row.active || !verify(String(body.password || ''), row.pwd_hash)) {
+        await loginLog(account, 'login', false, !row ? '帳號不存在' : !row.active ? '帳號停用' : '密碼錯誤', ip);
+        throw error('帳號或密碼錯誤，或帳號已停用', 401);
+      }
+      const newToken = randomBytes(32).toString('hex');
+      sessions.set(newToken, {account, until: Date.now() + 8 * 60 * 60 * 1000});
+      await loginLog(account, 'login', true, '', ip);
+      return send({token: newToken, user: await db.prepare('SELECT ' + safeStaff + ' FROM staff WHERE account=?').get(account)});
+    }
+    if (p === '/api/notices') {
+      await promote();
+      const timestamp = now();
+      const notices = await db.prepare('SELECT * FROM notice WHERE ' + activeWhere + ' ORDER BY pub_at DESC,id DESC').all(timestamp, timestamp, timestamp);
+      return send(await Promise.all(notices.map(publicNotice)));
+    }
+    if (p.startsWith('/api/notices/')) {
+      await promote();
+      const timestamp = now();
+      const notice = await db.prepare('SELECT * FROM notice WHERE id=? AND ' + activeWhere).get(p.split('/').pop(), timestamp, timestamp, timestamp);
+      if (!notice) throw error('公告不存在或已下架', 404);
+      return send(await publicNotice(notice));
+    }
+    if (p.startsWith('/api/files/')) {
+      const filename = p.slice(11);
+      if (!/^[a-f0-9]{32}\.(png|jpg|jpeg|gif|webp|pdf|docx|doc)$/.test(filename)) throw error('檔案不存在', 404);
+      const filePath = '/api/files/' + filename;
+      await promote();
+      const timestamp = now();
+      const published = await db.prepare('SELECT id FROM notice WHERE ' + activeWhere + ' AND (image=? OR id IN(SELECT notice_id FROM notice_file WHERE path=?))').get(timestamp, timestamp, timestamp, filePath, filePath);
+      if (!user && !published) throw error('檔案不存在', 404);
+      if (!existsSync(path.join(uploadDir, filename))) throw error('檔案不存在', 404);
+      const ext = path.extname(filename);
+      const mime = {'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.gif':'image/gif','.pdf':'application/pdf','.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','.doc':'application/msword'};
+      res.writeHead(200, {'Content-Type': mime[ext], 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store'});
+      res.end(readFileSync(path.join(uploadDir, filename)));
+      return;
+    }
+    if (await customerCaseHandler({p, req, res, user, ip, readBody, send})) return;
+    if (await stationTimetable({p, req, user, ip, readBody, send})) return;
+    if (await standardAnswerHandler({p, req, user, ip, readBody, send})) return;
+    if (await operationHandler({p, req, url, user, ip, readBody, send})) return;
+    if (!user) throw error('請先登入後臺', 401);
+    if (p === '/api/me') return send(user);
+    if (p === '/api/logout' && req.method === 'POST') {
+      sessions.delete(token);
+      await loginLog(user.account, 'logout', true, '', ip);
+      return send({ok: true});
+    }
+    if (p === '/api/password' && req.method === 'POST') {
+      const body = await readBody(req), row = await db.prepare('SELECT pwd_hash FROM staff WHERE account=?').get(user.account);
+      if (!verify(String(body.old || ''), row.pwd_hash)) throw error('原密碼不正確');
+      if (!body.password || body.password.length < 4) throw error('密碼至少 4 個字元');
+      const passwordHash = hash(body.password);
+      await tx(async () => {
+        await db.prepare('UPDATE staff SET pwd_hash=?,pwd_reset=FALSE,updated_at=? WHERE account=?').run(passwordHash, now(), user.account);
+        await log(user, 'staff', 'password', user.account, '修改自己的密碼', ip);
+      });
+      for (const [key, sessionValue] of sessions) if (sessionValue.account === user.account && key !== token) sessions.delete(key);
+      return send({ok: true});
+    }
+    if (user.pwd_reset) throw error('請先修改密碼', 403);
+    if (p === '/api/staff' && req.method === 'GET') {
+      if (user.role !== 'admin') throw error('只有系統管理者可管理員工', 403);
+      return send(await db.prepare('SELECT ' + safeStaff + ' FROM staff ORDER BY account').all());
+    }
+    if (p.startsWith('/api/staff') && ['POST','PUT'].includes(req.method)) {
+      if (user.role !== 'admin') throw error('只有系統管理者可管理員工', 403);
+      const body = await readBody(req);
+      const account = text(req.method === 'PUT' ? decodeURIComponent(p.slice(11)) : body.account, 50);
+      const old = await db.prepare('SELECT * FROM staff WHERE account=?').get(account);
+      if (!/^[a-zA-Z0-9_.-]{1,50}$/.test(account)) throw error('帳號限英文、數字、底線、點與連字號');
+      if (req.method === 'POST' && old) throw error('帳號已存在');
+      if (req.method === 'PUT' && !old) throw error('員工不存在', 404);
+      const name = text(body.name, 80);
+      if (!name) throw error('請填寫姓名');
+      const role = account === 'admin' ? 'admin' : body.role;
+      if (!['admin','staff','lead'].includes(role) || account !== 'admin' && role === 'admin') throw error('角色設定不正確');
+      const isActive = account === 'admin' ? true : body.active !== false && body.active !== 0;
+      if (body.password && body.password.length < 4) throw error('密碼至少 4 個字元');
+      if (!old && !body.password) throw error('請設定初始密碼');
+      const passwordHash = body.password ? hash(body.password) : old.pwd_hash;
+      await tx(async () => {
+        if (old) {
+          await db.prepare('UPDATE staff SET name=?,dept=?,email=?,phone=?,role=?,active=?,pwd_hash=?,pwd_reset=?,updated_at=? WHERE account=?')
+            .run(name, text(body.dept,80), text(body.email,200), text(body.phone,40), role, isActive, passwordHash, body.password ? true : old.pwd_reset, now(), account);
+        } else {
+          await db.prepare('INSERT INTO staff(account,name,dept,email,phone,role,active,pwd_hash,pwd_reset,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+            .run(account, name, text(body.dept,80), text(body.email,200), text(body.phone,40), role, isActive, passwordHash, true, now(), now());
+        }
+        const current = {name, dept: text(body.dept,80), email: text(body.email,200), phone: text(body.phone,40), role, active: isActive};
+        const changes = old ? ['name','dept','email','phone','role','active'].filter(key => String(old[key]) !== String(current[key])).map(key => key + ': ' + old[key] + ' → ' + current[key]).join('；') : '新增員工 ' + name;
+        await log(user, 'staff', old ? 'update' : 'create', account, changes + (body.password ? '；已設定或重設密碼' : ''), ip);
+      });
+      if (old && (body.password || !isActive || old.role !== role)) for (const [key, sessionValue] of sessions) if (sessionValue.account === account) sessions.delete(key);
+      return send({ok: true});
+    }
+    if (p === '/api/logs' || p === '/api/login-logs') {
+      if (p === '/api/login-logs' && user.role !== 'admin') throw error('只有系統管理者可查看登入紀錄', 403);
+      const table = p === '/api/logs' ? 'op_log' : 'login_log';
+      const where = [], args = [];
+      for (const key of ['account','action', ...(table === 'op_log' ? ['module','role'] : [])]) {
+        if (url.searchParams.get(key)) { where.push(key + '=?'); args.push(url.searchParams.get(key)); }
+      }
+      if (url.searchParams.get('start')) { where.push('created_at>=?'); args.push(date(url.searchParams.get('start'))); }
+      if (url.searchParams.get('end')) { where.push('created_at<=?'); args.push(date(url.searchParams.get('end'))); }
+      if (url.searchParams.has('ok') && url.searchParams.get('ok') !== '') { where.push('ok=?'); args.push(url.searchParams.get('ok') === '1'); }
+      if (url.searchParams.get('q')) {
+        const columns = table === 'op_log' ? ['id','account','name','role','module','action','target','detail','ok','ip','created_at'] : ['id','account','action','ok','reason','ip','created_at'];
+        const textExpression = columns.map(column => "coalesce(CAST(" + column + " AS TEXT),'')").join("||' '||");
+        where.push('strpos(lower(' + textExpression + '),lower(?))>0');
+        args.push(url.searchParams.get('q').trim());
+      }
+      const rows = await db.prepare('SELECT * FROM ' + table + (where.length ? ' WHERE ' + where.join(' AND ') : '') + ' ORDER BY id DESC LIMIT 2000').all(...args);
+      if (url.searchParams.get('export')) await log(user, table, 'export', '', '匯出 ' + rows.length + ' 筆日誌', ip);
+      return send(rows);
+    }
+    if (p === '/api/admin/notices' && req.method === 'GET') {
+      await promote();
+      const notices = await db.prepare('SELECT * FROM notice ORDER BY updated_at DESC,id DESC').all();
+      return send(await Promise.all(notices.map(async notice => ({...notice, files: await files(notice.id)}))));
+    }
+    if ((p === '/api/admin/notices' || /^\/api\/admin\/notices\/\d+$/.test(p)) && ['POST','PUT'].includes(req.method)) {
+      const body = await readBody(req), id = Number(p.split('/').pop());
+      const old = req.method === 'PUT' ? await db.prepare('SELECT * FROM notice WHERE id=?').get(id) : null;
+      if (req.method === 'PUT' && !old) throw error('公告不存在', 404);
+      if (old?.status === 'archived') throw error('封存公告僅供查詢');
+      const title = text(body.title,200), content = text(body.content,100000), type = text(body.type,30), status = body.status || 'draft';
+      if (!title || !content) throw error('標題與正文必填');
+      if (!['路線資訊','營運公告','活動公告','服務公告','其他','改道資訊'].includes(type)) throw error('請選擇公告分類');
+      if (!['draft','scheduled','published','offline','archived'].includes(status)) throw error('公告狀態不正確');
+      let pubAt = date(body.pub_at), startAt = date(body.start_at), endAt = date(body.end_at);
+      if (status === 'published' && !pubAt) pubAt = now();
+      if (status === 'scheduled' && (!pubAt || pubAt <= now())) throw error('排程時間必須晚於現在');
+      if (status === 'published' && pubAt > now()) throw error('未來時間請選擇排程發布');
+      if (endAt && endAt <= (startAt || pubAt || now())) throw error('到期時間必須晚於生效時間');
+      const banner = Boolean(body.banner), sort = Number(body.sort || 0);
+      if (!Number.isInteger(sort) || sort < 0) throw error('排序請填非負整數');
+      if (banner && !body.imageUpload && !old?.image) throw error('首頁輪播須上傳圖片');
+      if ((body.uploads || []).length + (body.keep_files || []).length > 10) throw error('附件最多 10 個');
+      let savedId;
+      await tx(async () => {
+        const image = body.imageUpload ? saveUpload(body.imageUpload, true) : body.remove_image ? '' : old?.image || '';
+        if (banner && !image) throw error('首頁輪播須有圖片');
+        const values = [title,type,text(body.summary,2000),content,image,banner,sort,status,pubAt,startAt,endAt,text(body.note,2000),user.account,now()];
+        if (old) {
+          await db.prepare('UPDATE notice SET title=?,type=?,summary=?,content=?,image=?,banner=?,sort=?,status=?,pub_at=?,start_at=?,end_at=?,note=?,updated_by=?,updated_at=? WHERE id=?').run(...values,id);
+          savedId = id;
+        } else {
+          const inserted = await db.prepare('INSERT INTO notice(title,type,summary,content,image,banner,sort,status,pub_at,start_at,end_at,note,updated_by,updated_at,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(...values,user.account,now());
+          savedId = Number(inserted.lastInsertRowid);
+        }
+        if (old) {
+          const keep = new Set((body.keep_files || []).map(Number));
+          for (const file of await files(id)) if (!keep.has(file.id)) await db.prepare('DELETE FROM notice_file WHERE id=? AND notice_id=?').run(file.id,id);
+        }
+        for (const [index, file] of (body.uploads || []).entries()) await db.prepare('INSERT INTO notice_file(notice_id,name,path,sort) VALUES(?,?,?,?)').run(savedId,text(file.name,200),saveUpload(file),index + 1000);
+        const current = {title,type,status,banner,sort,pub_at: pubAt,start_at: startAt,end_at: endAt};
+        const detail = old ? ['title','type','status','banner','sort','pub_at','start_at','end_at'].filter(key => String(old[key] ?? '') !== String(current[key] ?? '')).map(key => key + ': ' + (old[key] ?? '') + ' → ' + (current[key] ?? '')).join('；') || '更新公告內容或附件' : '新增公告：' + title;
+        await log(user, 'notice', old ? old.status !== status ? status : 'update' : 'create', savedId, detail, ip);
+        if (!old && status !== 'draft') await log(user, 'notice', status, savedId, title, ip);
+      });
+      return send({id: savedId, ok: true});
+    }
+    if (/^\/api\/admin\/notices\/\d+$/.test(p) && req.method === 'DELETE') {
+      const id = Number(p.split('/').pop()), notice = await db.prepare('SELECT * FROM notice WHERE id=?').get(id);
+      if (!notice) throw error('公告不存在', 404);
+      if (notice.status !== 'draft') throw error('僅草稿可刪除，已發布公告請下架或封存');
+      await tx(async () => {
+        await db.prepare('DELETE FROM notice WHERE id=?').run(id);
+        await log(user, 'notice', 'delete', id, notice.title, ip);
+      });
+      return send({ok: true});
+    }
+    throw error('找不到此功能', 404);
+  } catch (exception) {
+    if (exception.status === undefined) console.error(exception);
+    if (user && req.method !== 'GET') {
+      try {
+        await log(user, p.includes('/admin/depots') ? 'depot' : p.includes('/admin/stops') ? 'stop' : p.includes('/admin/timetables') ? 'timetable' : p.includes('/admin/routes') ? 'route' : p.includes('staff') || p === '/api/password' ? 'staff' : 'notice', 'failed', '', exception.status ? exception.message : '系統錯誤', ip, false);
+      } catch (logError) { console.error('Failed to write operation log:', logError); }
+    }
+    return send({error: exception.status ? exception.message : '系統錯誤，請稍後再試'}, exception.status || 500);
+  }
 });
-server.listen(Number(process.env.GD_PORT||5171),'127.0.0.1',()=>console.log('GD API ready on '+server.address().port));
-const timer=setInterval(()=>{try{promote();for(const [k,s]of sessions)if(s.until<Date.now())sessions.delete(k)}catch(e){console.error('Scheduler:',e)}},15000);timer.unref();
+
+const port = Number(process.env.GD_PORT || 5171);
+await ensureStationTimetableSchema(db);
+await ensureCaseSchema(db);
+server.listen(port, '127.0.0.1', () => console.log('GD API ready on ' + server.address().port + ' (PostgreSQL)'));
+const timer = setInterval(() => {
+  promote().catch(error => console.error('Scheduler:', error));
+  for (const [key, session] of sessions) if (session.until < Date.now()) sessions.delete(key);
+}, 15000);
+timer.unref();
+for (const signal of ['SIGINT','SIGTERM']) process.on(signal, async () => {
+  clearInterval(timer);
+  server.close(async () => { await db.close(); process.exit(0); });
+});

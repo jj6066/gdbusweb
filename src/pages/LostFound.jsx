@@ -13,20 +13,20 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs.j
 import { useElderlyMode } from '@/lib/ElderlyModeContext.jsx';
 import { cn } from '@/lib/utils.js';
 import { motion } from 'framer-motion';
-import { lostItems, itemTypes, lfCategories } from '@/lib/sampleData.js';
+import { itemTypes, lfCategories } from '@/lib/sampleData.js';
 import { toast } from 'sonner';
-import { useGDBusRoutes } from '@/hooks/useGDBusRoutes.js';
-import { useRouteDirections } from '@/hooks/useRouteDirections.js';
+import { useServiceRoutes } from '@/hooks/useCaseStops.js';
 import ContactFields from '@/components/forms/ContactFields.jsx';
 import { createCustomerCase } from '@/lib/createCustomerCase.js';
-import { uploadAttachmentFiles } from '@/lib/uploadAttachments.js';
+import { uploadAttachmentFiles, validateAttachmentSelection } from '@/lib/uploadAttachments.js';
 import DirectionField from '@/components/forms/DirectionField.jsx';
 
+const lostItems = []; // No published inventory source is connected yet.
 const FALLBACK_IMAGE = 'https://images.unsplash.com/photo-1553062407-98eeb64c6a62?w=400&h=400&fit=crop';
 
 export default function LostFound() {
   const { isElderly } = useElderlyMode();
-  const { routes, loading: loadingRoutes } = useGDBusRoutes({ gdbuOnly: true });
+  const { routes, loading: loadingRoutes } = useServiceRoutes();
 
   const [typeFilter, setTypeFilter] = useState('全部類別');
   const [routeFilter, setRouteFilter] = useState('all');
@@ -52,7 +52,7 @@ export default function LostFound() {
           <h1 className={cn("font-extrabold text-foreground", isElderly ? "text-3xl" : "text-2xl")}>失物招領</h1>
         </div>
         <p className={cn("text-muted-foreground mb-6", isElderly ? "text-lg" : "text-base")}>
-          搜尋失物或登記您的失物資訊。
+          登記您的失物資訊，或聯絡客服詢問拾獲情形。
         </p>
       </motion.div>
 
@@ -69,7 +69,7 @@ export default function LostFound() {
         </div>
       </div>
 
-      <Tabs defaultValue="search" className="space-y-6">
+      <Tabs defaultValue="report" className="space-y-6">
         <TabsList className="rounded-xl">
           <TabsTrigger value="search" className="rounded-lg">搜尋招領物品</TabsTrigger>
           <TabsTrigger value="report" className="rounded-lg">登記失物</TabsTrigger>
@@ -101,7 +101,7 @@ export default function LostFound() {
             {filtered.length === 0 ? (
               <div className="col-span-full text-center py-16 text-muted-foreground">
                 <PackageSearch className="w-12 h-12 mx-auto mb-3 opacity-30" />
-                <p className={isElderly ? "text-lg" : "text-base"}>查無符合條件的物品。</p>
+                <p className={isElderly ? "text-lg" : "text-base"}>目前尚未提供線上拾獲物品清單。</p><a href="tel:+88673661986" className="text-primary underline">請致電 (07)366-1986 查詢，或使用「登記失物」通報。</a>
               </div>
             ) : (
               filtered.map(item => (
@@ -145,13 +145,14 @@ function ReportLostForm({ isElderly, routes, loadingRoutes }) {
   const [caseNumber, setCaseNumber] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [attachments, setAttachments] = useState([]);
-  const { directions, loading: loadingDirections } = useRouteDirections(form.route);
+  const addAttachments = files => {try {setAttachments(validateAttachmentSelection([...attachments,...Array.from(files || [])]));} catch(error) {toast.error(error.message);}};
 
   const update = (k, v) => setForm(p => ({ ...p, [k]: v }));
   const fieldClass = isElderly ? "h-13 text-lg" : "h-11";
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     if (!form.item || !form.description) {
       toast.error('請填寫物品名稱及描述。');
       return;
@@ -180,11 +181,12 @@ function ReportLostForm({ isElderly, routes, loadingRoutes }) {
       try {
         uploadedAttachments = await uploadAttachmentFiles(attachments);
       } catch (err) {
-        toast.error('附件上傳失敗，請稍後再試。');
+        toast.error(err.message || '附件讀取失敗，請稍後再試。');
         setSubmitting(false);
         return;
       }
     }
+    try {
     const { case_number } = await createCustomerCase({
       case_type: 'LF',
       case_source: 'manual_form',
@@ -205,7 +207,8 @@ function ReportLostForm({ isElderly, routes, loadingRoutes }) {
     });
     setCaseNumber(case_number);
     setSubmitted(true);
-    setSubmitting(false);
+    } catch (error) { toast.error(error.message || '案件送出失敗，請稍後再試。'); }
+    finally { setSubmitting(false); }
   };
 
   return (
@@ -237,7 +240,7 @@ function ReportLostForm({ isElderly, routes, loadingRoutes }) {
           </div>
           <div className="space-y-2">
             <Label className={cn(isElderly && "text-base")}>搭乘路線</Label>
-            <Select value={form.route} onValueChange={v => { update('route', v); update('direction', ''); update('directionLabel', ''); }} disabled={loadingRoutes}>
+            <Select value={form.route} onValueChange={v => update('route', v)} disabled={loadingRoutes}>
               <SelectTrigger className={cn("rounded-xl", fieldClass)}><SelectValue placeholder={loadingRoutes ? "載入路線中..." : "請選擇搭乘路線..."} /></SelectTrigger>
               <SelectContent>
                 {routes.map(r => <SelectItem key={r.id} value={r.id}>{r.name}</SelectItem>)}
@@ -245,21 +248,18 @@ function ReportLostForm({ isElderly, routes, loadingRoutes }) {
             </Select>
           </div>
           <DirectionField
-            directions={directions}
-            loading={loadingDirections}
             value={form.direction}
             onChange={v => update('direction', v)}
             onLabelChange={v => update('directionLabel', v)}
-            disabled={!form.route}
             isElderly={isElderly}
           />
           <div className="space-y-2">
             <Label className={cn(isElderly && "text-base")}>遺失日期 *</Label>
-            <Input type="date" value={form.date} onChange={e => update('date', e.target.value)} className={cn("rounded-xl", fieldClass)} />
+            <Input type="date" value={form.date} onInput={e => update('date', e.target.value)} className={cn("rounded-xl", fieldClass)} />
           </div>
           <div className="space-y-2">
             <Label className={cn(isElderly && "text-base")}>遺失時間 *</Label>
-            <Input type="time" value={form.time} onChange={e => update('time', e.target.value)} className={cn("rounded-xl", fieldClass)} />
+            <Input type="time" value={form.time} onInput={e => update('time', e.target.value)} className={cn("rounded-xl", fieldClass)} />
           </div>
         </div>
         <div className="space-y-2">
@@ -274,19 +274,19 @@ function ReportLostForm({ isElderly, routes, loadingRoutes }) {
         {/* Photo / Video upload (optional) */}
         <div className="space-y-2">
           <Label className={cn(isElderly && "text-base")}>照片 / 影片（選填）</Label>
-          <label className="border-2 border-dashed border-border rounded-xl p-6 text-center cursor-pointer hover:border-primary/40 transition-colors block">
+          <label onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();addAttachments(e.dataTransfer.files);}} className="border-2 border-dashed border-border rounded-xl p-6 text-center cursor-pointer hover:border-primary/40 transition-colors block">
             <Upload className="w-7 h-7 mx-auto mb-2 text-muted-foreground/40" />
             <p className={cn("text-muted-foreground", isElderly ? "text-base" : "text-sm")}>點擊上傳或拖曳檔案至此</p>
-            <p className="text-xs text-muted-foreground/60 mt-1">支援照片、影片（含 HEIC），最大 10MB</p>
+            <p className="text-xs text-muted-foreground/60 mt-1">支援 JPG、PNG、GIF、WebP、HEIC、MP4、MOV、WebM、PDF；每檔 10 MB，最多 5 檔、合計 25 MB</p>
             <input
               type="file"
               multiple
-              accept="image/*,video/*"
+              accept=".jpg,.jpeg,.png,.gif,.webp,.heic,.heif,.mp4,.mov,.webm,.pdf"
               className="hidden"
               onChange={(e) => {
                 const files = Array.from(e.target.files || []);
                 if (files.length === 0) return;
-                setAttachments(prev => [...prev, ...files].slice(0, 5));
+                addAttachments(files);
                 e.target.value = '';
               }}
             />
@@ -298,6 +298,7 @@ function ReportLostForm({ isElderly, routes, loadingRoutes }) {
                   <span className={cn("text-foreground truncate max-w-[160px]", isElderly ? "text-sm" : "text-xs")}>{file.name}</span>
                   <button
                     type="button"
+                    aria-label={"移除附件 " + file.name}
                     onClick={() => setAttachments(prev => prev.filter((_, i) => i !== idx))}
                     className="text-muted-foreground hover:text-destructive"
                   >

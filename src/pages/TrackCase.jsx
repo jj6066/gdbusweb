@@ -9,8 +9,7 @@ import { useElderlyMode } from '@/lib/ElderlyModeContext.jsx';
 import { cn } from '@/lib/utils.js';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
-import { base44 } from '@/api/base44Client.js';
-import { maskCaseForPublic } from '@/lib/maskSensitive.js';
+import { caseRequest } from '@/lib/customerCases.js';
 import CaseProgressBar from '@/components/track/CaseProgressBar.jsx';
 import ForgotCaseId from '@/components/track/ForgotCaseId.jsx';
 
@@ -53,42 +52,22 @@ export default function TrackCase() {
       toast.error('請輸入案件編號。');
       return;
     }
+    if (!contact.trim()) { toast.error('請輸入建案時登記的聯絡電話。'); return; }
     setLoading(true);
     setResult(null);
     setNotFound(false);
-
-    const byId = await base44.entities.ServiceCase.filter({ case_number: trimmedId });
-
-    if (byId.length > 0) {
-      setResult(maskCaseForPublic(byId[0]));
-      setLoading(false);
-      return;
-    }
-
-    if (contact.trim()) {
-      const byPhone = await base44.entities.ServiceCase.filter({ contact_phone: contact.trim() });
-      const matched = byPhone.find(c => c.case_number.toLowerCase() === trimmedId.toLowerCase());
-      if (matched) {
-        setResult(maskCaseForPublic(matched));
-        setLoading(false);
-        return;
-      }
-    } else {
-      toast.info('查無此案件編號，請同時輸入電話以進一步比對。');
-    }
-
-    setNotFound(true);
-    setLoading(false);
+    try {
+      const rows = await caseRequest('/track', {case_number:trimmedId, contact_phone:contact});
+      setResult(rows[0] || null);
+      setNotFound(rows.length === 0);
+    } catch (error) { toast.error(error.message); }
+    finally { setLoading(false); }
   };
 
   useEffect(() => {
-    if (initialCase) handleSearch(initialCase);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // 依網址 ?forgot=1 自動切換到「忘記案件編號」分頁
-  useEffect(() => {
+    setCaseId(initialCase);
     setActiveTab(forgotParam === '1' ? 'forgot' : 'track');
-  }, [forgotParam]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [initialCase, forgotParam]);
 
   const handleKeyDown = (e) => {
     if (e.key === 'Enter') handleSearch();
@@ -129,7 +108,7 @@ export default function TrackCase() {
           </h1>
         </div>
         <p className={cn("text-muted-foreground mb-6", textBase)}>
-          請輸入案件編號以查詢目前的處理狀態。
+          請輸入案件編號與建案時登記的聯絡電話，查詢處理狀態。
         </p>
       </motion.div>
 
@@ -181,7 +160,7 @@ export default function TrackCase() {
                     />
                   </div>
                   <div className="space-y-2">
-                    <label className={cn("font-medium text-foreground", isElderly && "text-base")}>電話（選填，協助比對身份）</label>
+                    <label className={cn("font-medium text-foreground", isElderly && "text-base")}>聯絡電話 *</label>
                     <Input
                       placeholder="您登記的聯絡電話"
                       value={contact}

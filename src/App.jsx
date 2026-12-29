@@ -10,6 +10,8 @@ import { ElderlyModeProvider } from '@/lib/ElderlyModeContext'
 import AppLayout from '@/components/layout/AppLayout'
 
 import RouteInfo from '@/pages/RouteInfo';
+import RouteMapPage from '@/pages/RouteMapPage';
+import RouteTimetable from '@/pages/RouteTimetable';
 import Home from "@/pages/Home"
 import BusSearch from "@/pages/BusSearch"
 import ReportProblem from "@/pages/ReportProblem"
@@ -84,6 +86,8 @@ const AuthenticatedApp = () => {
         <Route path="/power-bank-safety" element={<PowerBankSafety />} />
         <Route path="/station-info" element={<StationInfo />} />
         <Route path="/route-info/:id" element={<RouteInfo />} />
+        <Route path="/route-map/:id" element={<RouteMapPage />} />
+        <Route path="/route-timetable/:id" element={<RouteTimetable />} />
         <Route path="/corporate-culture" element={<CorporateCulture />} />
         <Route path="/case-management" element={<CaseManagement />} />
         <Route path="/info-center" element={<InfoCenter />} />

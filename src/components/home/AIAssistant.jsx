@@ -13,7 +13,7 @@ import { getFareSegmentByStops, buildFareSegmentCaseDesc } from '@/lib/fareMatri
 import MessageBubbleActions from './MessageBubbleActions.jsx';
 import QACategoryPanel from './QACategoryPanel.jsx';
 import LinkifyText from './LinkifyText.jsx';
-import { QA_BY_CATEGORY, findMatchingQA } from '@/lib/AIKnowledgeBase.js';
+import {useStandardAnswers} from '@/lib/useStandardAnswers';
 
 // ── 台灣時區日期時間工具 ──────────────────────────────────
 const getTaipeiNow = () => {
@@ -91,6 +91,7 @@ const QUICK_BTNS = [
   { label: '遺失物',   icon: '🎒', type: 'lost_item' },
   { label: '案件查詢', icon: '🔍', type: 'case_tracking' },
   { label: '班次問題', icon: '🚌', type: 'bus_service' },
+  { label: '無障礙服務', icon: '♿', type: 'accessibility' },
 ];
 
 // ── 案件類型設定 ──────────────────────────────────
@@ -330,6 +331,7 @@ const CLASSIFY_PROMPT = (message) => `
 const INITIAL_MSG = { role: 'assistant', content: '您好，我是小港 👋\n可以協助您處理乘車問題、票卡疑問、遺失物查詢、班次反映、低地板服務與案件進度查詢。\n\n您可以直接用一句話告訴我遇到什麼狀況，或點擊上方快捷按鈕快速服務。' };
 
 export default function AIAssistant() {
+  const {groups:QA_BY_CATEGORY,findMatchingQA}=useStandardAnswers();
   const { isElderly } = useElderlyMode();
   const { resolveRoute, fetchDirections: fetchDirs, fetchStops, fetchStopsByDirectionRaw } = useGDBusRoutes();
   const [messages, setMessages] = useState([INITIAL_MSG]);
@@ -533,6 +535,7 @@ export default function AIAssistant() {
 
     // 有 QA 知識庫的分類：先顯示常見問題選單
     const qaMap = {
+      accessibility: {label:'無障礙服務',intro:'可查看低地板與無障礙乘車的常見問題；申請服務請使用低地板公車申請頁。'},
       complaint: { label: '客訴協助', intro: '我可以協助您處理乘車服務相關問題。請選擇您遇到的問題類型，我會先提供基本說明；若仍無法解決，再協助建立案件。' },
       fare_card: { label: '票卡問題', intro: '我可以協助您處理票卡扣款、退費、票卡異常或票價相關問題。請選擇您遇到的問題類型：' },
       lost_item: { label: '遺失物', intro: '我可以協助您查找遺失物、說明認領方式，或協助建立遺失物通報。請選擇您的問題類型：' },
